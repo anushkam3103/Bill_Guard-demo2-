@@ -28,7 +28,7 @@ tests/          Stage 1 validation and approval tests
 Requires Python 3.11 or newer.
 
 ```powershell
-py -3.12 -m venv .venv
+py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
 python -m data.generation.generate --output data/generated
