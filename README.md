@@ -1,107 +1,120 @@
-# BillGuard
+# BillGuard — Collections & Pre-bill Validation
 
-BillGuard is a synthetic-data MVP for Use Case 1: a pre-bill validation and receivables
-collections agent. It checks invoices against purchase orders, shipments, acceptance
-certificates, and contract terms; drafts fixes; prepares daily collections actions; and routes
-every invoice release and customer message through an owner approval gate.
+BillGuard is an AI-assisted order-to-cash project for validating invoices before release and
+supporting collections after release. This repository is being delivered in stages. The
+`stage-1-prebill-validation` branch contains the current runnable implementation; Stage 2 and
+production integrations are documented here as planned work, not as live features.
 
-**Nothing in this project sends real email or releases an invoice.** The mock mailbox accepts
-only `@example.test` recipients. The business-system adapter is read-only except for internal
-drafts and approval records.
+## Project status
 
-## What is here
+### Stage 1 — Pre-bill validation (implemented)
 
-- FastAPI service, review dashboard, SQLite development repository, and Docker image.
-- Three bounded agent roles (pre-bill, collections, reply handling) coordinated through an
-  orchestration service. ADK runtime support is an optional dependency; use `AGENT_MODE=adk`
-  only after configuring the Azure OpenAI deployment and installing the `adk` extra.
-- Repeatable synthetic generator: 15 customers, 300 purchase orders, 400 invoices, evidence,
-  simulated replies, seeded defects, ground-truth labels, and a 20% held-out split.
-- Approval-gated endpoints, audit events, stateful collections actions, model-output validation,
-  evaluation metrics, focused tests, Bicep deployment starter, architecture, and ADR.
+- Compare invoice line descriptions, quantities, and prices with purchase-order evidence.
+- Check invoice totals, applicable freight, payment terms, shipment records, and signed
+  acceptance evidence.
+- Independently recompute financial variances with Python rules; failed calculations are
+  flagged for review.
+- Save review results and audit events in a local SQLite database.
+- Require owner approval before releasing a passed invoice. Delivery is mocked locally.
 
-## Project layout
+### Stage 2 — Collections intelligence (planned next)
+
+- Run a daily collections sweep and calculate overdue days, ageing buckets, and a DSO measure.
+- Prioritize accounts, recommend a next action, and prepare reminder drafts for owner approval.
+- Process customer replies, including disputes and promises to pay.
+
+## Architecture
+
+For the current Stage 1 branch, the local flow is:
 
 ```text
-app/
-  agents/       Mock and optional ADK agent adapters
-  domain/       Business models and validation rules
-  evaluation/   Held-out evaluation runner
-  services/     Workflow orchestration and persistence
-  static/       Local review dashboard
-data/
-  generation/   Synthetic data generator
-  generated/    Generated evidence, train/test data, and reports
-  runtime/      Local SQLite database
-docs/           Architecture, setup, and synthetic-data notes
-infra/          Azure deployment starter
-tests/          Workflow and data-generation tests
+Synthetic business evidence
+  -> FastAPI
+  -> Stage 1 pre-bill agent
+  -> independent Python calculation checks
+  -> SQLite review state and audit events
+  -> owner approval before mock release
 ```
 
-## Run the synthetic demo
+The local agent is deterministic and offline. Google ADK/Azure AI Foundry, document extraction,
+production identity, and external business-system or email integrations are not connected.
 
-Requires Python 3.11+.
+## Synthetic data
+
+The deterministic generator creates fictional purchase orders, invoices, shipments, acceptance
+certificates, contract data, and customer replies. It produces 400 invoices split into 320
+training and 80 held-out test cases. The application seeds only training invoices; test labels
+are kept separate for evaluation. Generated content contains no production customer data.
+
+## Run the Stage 1 demo
+
+Requires Python 3.11 or newer. From a PowerShell terminal:
 
 ```powershell
-py -3.12 -m venv .venv
+git clone --branch stage-1-prebill-validation --single-branch https://github.com/anushkam3103/Bill_Guard-demo2-.git BillGuard
+Set-Location BillGuard
+py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
-Copy-Item .env.example .env
 python -m data.generation.generate --output data/generated
 uvicorn app.main:app --reload
 ```
 
-Open `http://127.0.0.1:8000` for the local development review screen. This is a developer
-preview only; it is not the final deployment requested in the brief, which must be hosted and
-authenticated inside Parkar's Azure resource group.
+Open `http://127.0.0.1:8000/docs` to use the API.
 
-`AGENT_MODE=mock` is the deterministic, offline demo adapter. It exercises the same workflow
-and output validation without external model calls. `AGENT_MODE=adk` activates the Google
-Agent Development Kit runner with LiteLLM's Azure OpenAI provider. Set
-`AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_API_VERSION`, and
-`AZURE_OPENAI_DEPLOYMENT` through a secret store/environment (never commit them). The model
-must return structured JSON; invalid output is held for review.
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/health` | Check local service status |
+| `GET /api/invoices` | List seeded training invoices |
+| `POST /api/invoices/{invoice_id}/check` | Run Stage 1 checks |
+| `POST /api/invoices/{invoice_id}/approve-release` | Approve a passed invoice |
+| `GET /api/audit` | View pre-bill and approval events |
 
-## API
+`INVOICE-00041` is a clean example. For a seeded defect, find an invoice ID using:
 
-- `GET /api/health`
-- `GET /api/dashboard`
-- `GET /api/invoices?status=pending`
-- `POST /api/invoices/{invoice_id}/check`
-- `POST /api/invoices/{invoice_id}/approve-release` — owner approval required.
-- `POST /api/collections/sweep` — prepares non-duplicative collection drafts.
-- `GET /api/collections/drafts`
-- `POST /api/collections/drafts/{draft_id}/approve-send` — owner approval required; mock
-  delivery only.
-- `POST /api/replies/process` — classify a simulated reply and update the customer's plan.
-- `GET /api/audit`
+```powershell
+Import-Csv .\data\generated\train\labels.csv |
+  Where-Object { $_.defect_label -eq "price_mismatch" } |
+  Select-Object -First 1 -ExpandProperty invoice_id
+```
 
-For the first local synthetic demo, seed the database on startup. The review dashboard has
-quick actions and links to API documentation at `/docs`.
+Run `/check` on the clean example and a defect example. The clean invoice should pass; the
+defect should be flagged. Only passed invoices can be approved. The demo owner is
+`owner@example.test`; this email check is not production authentication.
 
-## Verification
+## Verify
 
 ```powershell
 pytest
 ruff check .
 ```
 
-The evaluation command runs against the generated test partition:
+The Stage 1 tests cover seeded clean/defect invoices, independently verified variance amounts,
+and the release approval gate.
 
-```powershell
-python -m app.evaluation.run
+## Repository layout
+
+```text
+app/
+  agents/       Stage 1 pre-bill agent
+  domain/       Invoice models and independent validators
+  services/     Stage 1 orchestration and SQLite persistence
+data/
+  generation/   Synthetic data generator
+  generated/    Local generated records and evidence (not committed)
+  runtime/      Local SQLite database (not committed)
+tests/          Stage 1 workflow tests
 ```
 
-See [deployment guide](docs/deployment.md), [architecture](docs/architecture.md), and
-[architecture decision record](docs/adr/0001-initial-architecture.md). Dataset split and
-generation details are in [synthetic data notes](docs/synthetic-data.md).
+## Production work still required
 
-## Before Azure deployment
+- Confirm Parkar Azure resource-group access, approved services, region, budget, and ingress.
+- Configure the approved Azure AI Foundry/Azure OpenAI deployment and ADK integration.
+- Add Entra ID authentication and server-verified owner authorization.
+- Replace local SQLite and mock release with approved persistent storage and business-system
+  integrations.
+- Configure document processing, evidence storage, scheduled triggers, monitoring, and security
+  controls before handling real invoices.
 
-The PDF requires all deployed components to stay inside the Parkar-provided resource group,
-with sign-in, scheduled/event-triggered runs, tagging, cost tracking, and no laptop/localhost
-dependency. The included Bicep is a starter and is not deployed. Deployment needs the actual
-subscription/resource-group access, allowed Azure services, model deployment and budget,
-identity/authentication approach, and approved public/private ingress configuration. Confirm
-architecture and service availability with Ananya / AI Team before provisioning.
-
+No Azure resources have been provisioned, and the local demo must not be used with production
+customer data.
