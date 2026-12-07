@@ -1,0 +1,7 @@
+invoice_id,defect_label,reference_invoice_id,defect_details
+INV-0003,Price mismatch,,An invoice unit price differs from the agreed PO line price.
+INV-0004,Quantity over-billed,,An invoice line quantity exceeds the PO line quantity.
+INV-0001,Freight charged when contract includes freight,,Positive freight is charged despite the contract including freight.
+INV-0002,Missing acceptance certificate,,The linked PO has no acceptance certificate PDF.
+INV-0005,Wrong payment terms,,Invoice payment terms differ from the linked contract.
+INV-0400,Duplicate invoice,INV-0006,This invoice repeats the source invoice number and contents.

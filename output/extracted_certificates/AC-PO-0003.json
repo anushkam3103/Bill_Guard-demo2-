@@ -1,0 +1,53 @@
+{
+  "document_type": "acceptance_certificate",
+  "blob_name": "AC-PO-0003.pdf",
+  "status": "incomplete",
+  "fields": {
+    "certificate_id": {
+      "value": "AC-PO-0003",
+      "confidence": null,
+      "evidence": "Certificate ID: AC-PO-0003",
+      "status": "extracted"
+    },
+    "po_id": {
+      "value": "PO-0003",
+      "confidence": null,
+      "evidence": "Purchase order: PO-0003",
+      "status": "extracted"
+    },
+    "customer_id": {
+      "value": null,
+      "confidence": null,
+      "evidence": null,
+      "status": "missing"
+    },
+    "acceptance_status": {
+      "value": null,
+      "confidence": null,
+      "evidence": null,
+      "status": "missing"
+    },
+    "acceptance_date": {
+      "value": "2025-07-28",
+      "confidence": null,
+      "evidence": "Acceptance date: 2025-07-28",
+      "status": "extracted"
+    },
+    "payment_terms": {
+      "value": null,
+      "confidence": null,
+      "evidence": null,
+      "status": "not_applicable"
+    },
+    "freight_rules": {
+      "value": null,
+      "confidence": null,
+      "evidence": null,
+      "status": "not_applicable"
+    }
+  },
+  "overall_confidence": null,
+  "issues": [
+    "missing_fields:customer_id,acceptance_status"
+  ]
+}
