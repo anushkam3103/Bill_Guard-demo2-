@@ -1,0 +1,65 @@
+{
+  "document_type": "acceptance_certificate",
+  "blob_name": "AC-PO-0001.pdf",
+  "status": "complete",
+  "fields": {
+    "certificate_id": {
+      "value": "AC-PO-0001",
+      "confidence": null,
+      "evidence": "Certificate ID: AC-PO-0001",
+      "source": "azure_ai_document_intelligence",
+      "status": "extracted"
+    },
+    "po_id": {
+      "value": "PO-0001",
+      "confidence": null,
+      "evidence": "Purchase order: PO-0001",
+      "source": "azure_ai_document_intelligence",
+      "status": "extracted"
+    },
+    "customer_name": {
+      "value": "Kamala Prabhu Zorvix Manufacturing Pvt Ltd",
+      "confidence": null,
+      "evidence": "Customer: Kamala Prabhu Zorvix Manufacturing Pvt Ltd",
+      "source": "azure_ai_document_intelligence",
+      "status": "extracted"
+    },
+    "customer_id": {
+      "value": "CUST-0013",
+      "confidence": null,
+      "evidence": "Customer: Kamala Prabhu Zorvix Manufacturing Pvt Ltd",
+      "source": "data_improved/customers.csv exact customer_name match",
+      "status": "extracted"
+    },
+    "acceptance_status": {
+      "value": "Accepted",
+      "confidence": null,
+      "evidence": "Accepted items:\nProtective work gloves - 177 units\nSynthetic sign-off:\nManya Shere - Authorized Signatory",
+      "source": "azure_ai_document_intelligence",
+      "status": "extracted"
+    },
+    "acceptance_date": {
+      "value": "2026-03-17",
+      "confidence": null,
+      "evidence": "Acceptance date: 2026-03-17",
+      "source": "azure_ai_document_intelligence",
+      "status": "extracted"
+    },
+    "payment_terms": {
+      "value": null,
+      "confidence": null,
+      "evidence": null,
+      "source": null,
+      "status": "not_applicable"
+    },
+    "freight_rules": {
+      "value": null,
+      "confidence": null,
+      "evidence": null,
+      "source": null,
+      "status": "not_applicable"
+    }
+  },
+  "overall_confidence": null,
+  "issues": []
+}

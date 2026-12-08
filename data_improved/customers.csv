@@ -1,0 +1,16 @@
+customer_id,customer_name,region,city,country,currency,historical_avg_days_to_pay
+CUST-0001,Aditya Murty Kaventra Manufacturing Pvt Ltd,North,Dehradun,India,INR,29
+CUST-0002,Sneha Konda Veltrix Manufacturing Pvt Ltd,North,Delhi,India,INR,37
+CUST-0003,Balhaar Verma Nexviro Manufacturing Pvt Ltd,North,Dehradun,India,INR,28
+CUST-0004,Mekhala Golla Corvanta Manufacturing Pvt Ltd,North,Dehradun,India,INR,37
+CUST-0005,Varsha Dasgupta Avyrona Manufacturing Pvt Ltd,North,Dehradun,India,INR,33
+CUST-0006,Chameli Sethi Talmora Manufacturing Pvt Ltd,South,Bengaluru,India,INR,5
+CUST-0007,Chatura Mukhopadhyay Nuvanta Manufacturing Pvt Ltd,South,Kochi,India,INR,8
+CUST-0008,Caleb Bakshi Elvaron Manufacturing Pvt Ltd,South,Bengaluru,India,INR,9
+CUST-0009,Bhavani Goel Orynex Manufacturing Pvt Ltd,South,Hyderabad,India,INR,9
+CUST-0010,Fitan Khurana Orbinex Manufacturing Pvt Ltd,South,Coimbatore,India,INR,8
+CUST-0011,Aradhana Saran Mirexon Manufacturing Pvt Ltd,West,Mumbai,India,INR,9
+CUST-0012,Eta Khurana Trevanta Manufacturing Pvt Ltd,West,Nagpur,India,INR,9
+CUST-0013,Kamala Prabhu Zorvix Manufacturing Pvt Ltd,West,Surat,India,INR,11
+CUST-0014,Amrita Narang Asterion Manufacturing Pvt Ltd,West,Mumbai,India,INR,11
+CUST-0015,Anirudh Nair Virelia Manufacturing Pvt Ltd,West,Pune,India,INR,11

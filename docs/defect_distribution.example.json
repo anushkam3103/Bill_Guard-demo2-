@@ -1,0 +1,8 @@
+{
+  "Price mismatch": 12,
+  "Quantity over-billed": 8,
+  "Freight charged when contract includes freight": 6,
+  "Missing acceptance certificate": 5,
+  "Wrong payment terms": 9,
+  "Duplicate invoice": 4
+}

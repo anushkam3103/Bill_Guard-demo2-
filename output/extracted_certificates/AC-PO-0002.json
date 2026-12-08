@@ -1,0 +1,65 @@
+{
+  "document_type": "acceptance_certificate",
+  "blob_name": "AC-PO-0002.pdf",
+  "status": "complete",
+  "fields": {
+    "certificate_id": {
+      "value": "AC-PO-0002",
+      "confidence": null,
+      "evidence": "Certificate ID: AC-PO-0002",
+      "source": "azure_ai_document_intelligence",
+      "status": "extracted"
+    },
+    "po_id": {
+      "value": "PO-0002",
+      "confidence": null,
+      "evidence": "Purchase order: PO-0002",
+      "source": "azure_ai_document_intelligence",
+      "status": "extracted"
+    },
+    "customer_name": {
+      "value": "Caleb Bakshi Elvaron Manufacturing Pvt Ltd",
+      "confidence": null,
+      "evidence": "Customer: Caleb Bakshi Elvaron Manufacturing Pvt Ltd",
+      "source": "azure_ai_document_intelligence",
+      "status": "extracted"
+    },
+    "customer_id": {
+      "value": "CUST-0008",
+      "confidence": null,
+      "evidence": "Customer: Caleb Bakshi Elvaron Manufacturing Pvt Ltd",
+      "source": "data_improved/customers.csv exact customer_name match",
+      "status": "extracted"
+    },
+    "acceptance_status": {
+      "value": "Accepted",
+      "confidence": null,
+      "evidence": "Accepted items:\nConveyor roller assembly - 84 units\nFood-grade mixing tank - 75 units\nSynthetic sign-off:\nSai Dora - Authorized Signatory",
+      "source": "azure_ai_document_intelligence",
+      "status": "extracted"
+    },
+    "acceptance_date": {
+      "value": "2025-05-11",
+      "confidence": null,
+      "evidence": "Acceptance date: 2025-05-11",
+      "source": "azure_ai_document_intelligence",
+      "status": "extracted"
+    },
+    "payment_terms": {
+      "value": null,
+      "confidence": null,
+      "evidence": null,
+      "source": null,
+      "status": "not_applicable"
+    },
+    "freight_rules": {
+      "value": null,
+      "confidence": null,
+      "evidence": null,
+      "source": null,
+      "status": "not_applicable"
+    }
+  },
+  "overall_confidence": null,
+  "issues": []
+}

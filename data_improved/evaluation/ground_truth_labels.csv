@@ -1,0 +1,61 @@
+invoice_id,defect_label,reference_invoice_id,invoice_line_id,po_line_id,field_name,expected_correct_value,actual_incorrect_value,defect_details
+INV-0145,Price mismatch,,INV-0145-L01,PO-0073-L01,unit_price,9600.00,10560.00,The invoice unit price differs from the agreed PO line price.
+INV-0345,Price mismatch,,INV-0345-L01,PO-0245-L01,unit_price,920.00,1012.00,The invoice unit price differs from the agreed PO line price.
+INV-0252,Price mismatch,,INV-0252-L01,PO-0152-L01,unit_price,18500.00,20350.00,The invoice unit price differs from the agreed PO line price.
+INV-0085,Price mismatch,,INV-0085-L01,PO-0043-L01,unit_price,22800.00,25080.00,The invoice unit price differs from the agreed PO line price.
+INV-0321,Price mismatch,,INV-0321-L01,PO-0221-L01,unit_price,920.00,1012.00,The invoice unit price differs from the agreed PO line price.
+INV-0241,Price mismatch,,INV-0241-L01,PO-0141-L01,unit_price,6800.00,7480.00,The invoice unit price differs from the agreed PO line price.
+INV-0234,Price mismatch,,INV-0234-L01,PO-0134-L01,unit_price,5200.00,5720.00,The invoice unit price differs from the agreed PO line price.
+INV-0305,Price mismatch,,INV-0305-L01,PO-0205-L01,unit_price,31500.00,34650.00,The invoice unit price differs from the agreed PO line price.
+INV-0277,Price mismatch,,INV-0277-L01,PO-0177-L01,unit_price,46500.00,51150.00,The invoice unit price differs from the agreed PO line price.
+INV-0341,Price mismatch,,INV-0341-L01,PO-0241-L01,unit_price,6800.00,7480.00,The invoice unit price differs from the agreed PO line price.
+INV-0145,Quantity over-billed,,INV-0145-L01,PO-0073-L01,quantity,25,28,The billed quantity exceeds the intended invoice quantity.
+INV-0015,Quantity over-billed,,INV-0015-L01,PO-0008-L01,quantity,14,17,The billed quantity exceeds the intended invoice quantity.
+INV-0366,Quantity over-billed,,INV-0366-L01,PO-0266-L01,quantity,19,20,The billed quantity exceeds the intended invoice quantity.
+INV-0279,Quantity over-billed,,INV-0279-L01,PO-0179-L01,quantity,100,103,The billed quantity exceeds the intended invoice quantity.
+INV-0199,Quantity over-billed,,INV-0199-L01,PO-0100-L01,quantity,40,43,The billed quantity exceeds the intended invoice quantity.
+INV-0166,Quantity over-billed,,INV-0166-L01,PO-0083-L01,quantity,82,86,The billed quantity exceeds the intended invoice quantity.
+INV-0383,Quantity over-billed,,INV-0383-L01,PO-0283-L01,quantity,115,119,The billed quantity exceeds the intended invoice quantity.
+INV-0286,Quantity over-billed,,INV-0286-L01,PO-0186-L01,quantity,139,140,The billed quantity exceeds the intended invoice quantity.
+INV-0077,Quantity over-billed,,INV-0077-L01,PO-0039-L01,quantity,20,22,The billed quantity exceeds the intended invoice quantity.
+INV-0251,Quantity over-billed,,INV-0251-L01,PO-0151-L01,quantity,61,62,The billed quantity exceeds the intended invoice quantity.
+INV-0132,Freight charged when contract includes freight,,,,freight_amount,0.00,1491.00,Positive freight is charged despite the contract including freight.
+INV-0018,Freight charged when contract includes freight,,,,freight_amount,0.00,6492.00,Positive freight is charged despite the contract including freight.
+INV-0239,Freight charged when contract includes freight,,,,freight_amount,0.00,1394.00,Positive freight is charged despite the contract including freight.
+INV-0378,Freight charged when contract includes freight,,,,freight_amount,0.00,4362.00,Positive freight is charged despite the contract including freight.
+INV-0158,Freight charged when contract includes freight,,,,freight_amount,0.00,3629.00,Positive freight is charged despite the contract including freight.
+INV-0052,Freight charged when contract includes freight,,,,freight_amount,0.00,6168.00,Positive freight is charged despite the contract including freight.
+INV-0105,Freight charged when contract includes freight,,,,freight_amount,0.00,4047.00,Positive freight is charged despite the contract including freight.
+INV-0153,Freight charged when contract includes freight,,,,freight_amount,0.00,3009.00,Positive freight is charged despite the contract including freight.
+INV-0174,Freight charged when contract includes freight,,,,freight_amount,0.00,5580.00,Positive freight is charged despite the contract including freight.
+INV-0250,Freight charged when contract includes freight,,,,freight_amount,0.00,3571.00,Positive freight is charged despite the contract including freight.
+INV-0300,Missing acceptance certificate,,,,acceptance_certificate_id,AC-PO-0200,<missing>,The linked PO has no acceptance certificate.
+INV-0302,Missing acceptance certificate,,,,acceptance_certificate_id,AC-PO-0202,<missing>,The linked PO has no acceptance certificate.
+INV-0245,Missing acceptance certificate,,,,acceptance_certificate_id,AC-PO-0145,<missing>,The linked PO has no acceptance certificate.
+INV-0223,Missing acceptance certificate,,,,acceptance_certificate_id,AC-PO-0123,<missing>,The linked PO has no acceptance certificate.
+INV-0218,Missing acceptance certificate,,,,acceptance_certificate_id,AC-PO-0118,<missing>,The linked PO has no acceptance certificate.
+INV-0369,Missing acceptance certificate,,,,acceptance_certificate_id,AC-PO-0269,<missing>,The linked PO has no acceptance certificate.
+INV-0233,Missing acceptance certificate,,,,acceptance_certificate_id,AC-PO-0133,<missing>,The linked PO has no acceptance certificate.
+INV-0358,Missing acceptance certificate,,,,acceptance_certificate_id,AC-PO-0258,<missing>,The linked PO has no acceptance certificate.
+INV-0340,Missing acceptance certificate,,,,acceptance_certificate_id,AC-PO-0240,<missing>,The linked PO has no acceptance certificate.
+INV-0212,Missing acceptance certificate,,,,acceptance_certificate_id,AC-PO-0112,<missing>,The linked PO has no acceptance certificate.
+INV-0387,Wrong payment terms,,,,payment_terms_days,60 days,30 days,Invoice payment terms differ from the linked contract.
+INV-0194,Wrong payment terms,,,,payment_terms_days,45 days,30 days,Invoice payment terms differ from the linked contract.
+INV-0165,Wrong payment terms,,,,payment_terms_days,45 days,30 days,Invoice payment terms differ from the linked contract.
+INV-0096,Wrong payment terms,,,,payment_terms_days,60 days,30 days,Invoice payment terms differ from the linked contract.
+INV-0171,Wrong payment terms,,,,payment_terms_days,60 days,30 days,Invoice payment terms differ from the linked contract.
+INV-0366,Wrong payment terms,,,,payment_terms_days,60 days,30 days,Invoice payment terms differ from the linked contract.
+INV-0050,Wrong payment terms,,,,payment_terms_days,60 days,30 days,Invoice payment terms differ from the linked contract.
+INV-0346,Wrong payment terms,,,,payment_terms_days,60 days,30 days,Invoice payment terms differ from the linked contract.
+INV-0242,Wrong payment terms,,,,payment_terms_days,60 days,30 days,Invoice payment terms differ from the linked contract.
+INV-0066,Wrong payment terms,,,,payment_terms_days,30 days,45 days,Invoice payment terms differ from the linked contract.
+INV-0401,Duplicate invoice,INV-0095,,,invoice_number,IN-2025-00401,IN-2025-00095,The invoice number repeats an existing invoice.
+INV-0402,Duplicate invoice,INV-0118,,,invoice_number,IN-2025-00402,IN-2025-00118,The invoice number repeats an existing invoice.
+INV-0403,Duplicate invoice,INV-0004,,,invoice_number,IN-2025-00403,IN-2025-00004,The invoice number repeats an existing invoice.
+INV-0404,Duplicate invoice,INV-0395,,,invoice_number,IN-2026-00404,IN-2026-00395,The invoice number repeats an existing invoice.
+INV-0405,Duplicate invoice,INV-0326,,,invoice_number,IN-2025-00405,IN-2025-00326,The invoice number repeats an existing invoice.
+INV-0406,Duplicate invoice,INV-0012,,,invoice_number,IN-2025-00406,IN-2025-00012,The invoice number repeats an existing invoice.
+INV-0407,Duplicate invoice,INV-0006,,,invoice_number,IN-2025-00407,IN-2025-00006,The invoice number repeats an existing invoice.
+INV-0408,Duplicate invoice,INV-0362,,,invoice_number,IN-2025-00408,IN-2025-00362,The invoice number repeats an existing invoice.
+INV-0409,Duplicate invoice,INV-0399,,,invoice_number,IN-2025-00409,IN-2025-00399,The invoice number repeats an existing invoice.
+INV-0410,Duplicate invoice,INV-0291,,,invoice_number,IN-2025-00410,IN-2025-00291,The invoice number repeats an existing invoice.
