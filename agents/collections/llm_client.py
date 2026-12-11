@@ -44,7 +44,7 @@ class LLMClient: #the actual phone
         self._max_retries = max_retries
         self._retry_wait = retry_wait
 
-    def complete_json(self, system_prompt, user_prompt): #sengs a question and gives back answer qas a python dicitonary
+    def complete_json(self, system_prompt, user_prompt): #sends a question and gives back answer qas a python dicitonary
         """Send a prompt and return the model's answer parsed as a JSON dict."""
         body = {
             "messages": [
