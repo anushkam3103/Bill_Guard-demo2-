@@ -110,6 +110,7 @@ class GroupDSO(StrictModel):
     credit_sales_365d: Decimal = Field(ge=0)
     dso_days: Decimal = Field(ge=0)
     calculation_working: str = Field(min_length=1)
+    confidence: float = Field(ge=0, le=1)
     check_status: CheckStatus = CheckStatus.NOT_CHECKED
 
 
@@ -121,7 +122,7 @@ class ReplyClassification(StrictModel):
     invoice_id: str = ""
     category: ReplyCategory
     promised_date: date | None = None  # only for promise_to_pay
-    summary: str
+    summary: str = Field(min_length=1)
     confidence: float = Field(ge=0, le=1)
 
     @model_validator(mode="after")
