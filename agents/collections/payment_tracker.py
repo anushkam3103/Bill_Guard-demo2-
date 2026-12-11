@@ -120,6 +120,20 @@ class PaymentTracker:
             self._save_state(connection, updated_state)
             return True
 
+    def clear_promise(self, customer_id: str, invoice_id: str) -> bool:
+        """Clear a tracked promise after its missed-payment follow-up is confirmed."""
+        self._validate_identifier(customer_id, "customer_id")
+        self._validate_identifier(invoice_id, "invoice_id")
+        with self._connection(write=True) as connection:
+            state = self._load_state(connection, customer_id)
+            if state.promise_invoice_id != invoice_id or state.promise_date is None:
+                return False
+            updated_state = state.model_copy(
+                update={"promise_invoice_id": "", "promise_date": None}
+            )
+            self._save_state(connection, updated_state)
+            return True
+
     def record_dispute(self, customer_id: str, invoice_id: str) -> bool:
         """Mark an invoice disputed so the next sweep can pause its reminders."""
         self._validate_identifier(customer_id, "customer_id")

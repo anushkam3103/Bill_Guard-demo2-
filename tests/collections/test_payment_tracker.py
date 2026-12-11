@@ -104,6 +104,18 @@ class PaymentTrackerTests(unittest.TestCase):
         self.assertTrue(self.tracker.record_dispute("CUST-1", "INV-2"))
         self.assertFalse(self.tracker.record_dispute("CUST-1", "INV-2"))
 
+    def test_clear_promise_only_clears_the_matching_invoice(self):
+        self.tracker.record_promise(
+            "CUST-1", "INV-1", date(2026, 12, 15)
+        )
+
+        self.assertFalse(self.tracker.clear_promise("CUST-1", "INV-2"))
+        self.assertTrue(self.tracker.clear_promise("CUST-1", "INV-1"))
+        self.assertFalse(self.tracker.clear_promise("CUST-1", "INV-1"))
+        state = self.tracker.get_state("CUST-1")
+        self.assertIsNone(state.promise_date)
+        self.assertEqual(state.promise_invoice_id, "")
+
     def test_resolving_one_dispute_keeps_other_disputes_open(self):
         self.tracker.record_dispute("CUST-1", "INV-1")
         self.tracker.record_dispute("CUST-1", "INV-2")
