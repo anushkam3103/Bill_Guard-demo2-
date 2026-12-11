@@ -29,7 +29,7 @@ class LLMError(Exception):
     """Raised for any model problem. Messages are safe to show: no keys, no prompts."""
 
 
-class LLMClient:
+class LLMClient: #the actual phone 
     def __init__(self, endpoint, api_key, model="", auth_header="api-key",
                  timeout=30, max_retries=2, retry_wait=1.0):
         # Only allow encrypted connections (plain http is allowed for local tests only).
@@ -44,7 +44,7 @@ class LLMClient:
         self._max_retries = max_retries
         self._retry_wait = retry_wait
 
-    def complete_json(self, system_prompt, user_prompt):
+    def complete_json(self, system_prompt, user_prompt): #sengs a question and gives back answer qas a python dicitonary
         """Send a prompt and return the model's answer parsed as a JSON dict."""
         body = {
             "messages": [
