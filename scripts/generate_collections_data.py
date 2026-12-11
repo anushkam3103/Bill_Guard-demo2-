@@ -333,7 +333,7 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except DataError as exc:
-        # Expected problem (missing or locked file): short message, no stack trace.
-        print(f"Data error: {exc}")
+    except (ValueError, KeyError, ArithmeticError) as exc:
+        # A bad date, number or missing field inside an input file.
+        print(f"Data error: unexpected value in input files ({type(exc).__name__}: {exc})")
         raise SystemExit(1)
