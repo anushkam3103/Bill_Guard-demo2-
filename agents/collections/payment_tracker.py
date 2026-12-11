@@ -16,6 +16,10 @@ class PaymentTrackerError(Exception):
     """The state store could not safely read or persist customer state."""
 
 
+class ActivePromiseConflictError(PaymentTrackerError):
+    """A customer already has an active promise for a different invoice."""
+
+
 class PaymentTracker:
     """Persist customer collection state in the application's SQLite database."""
 
@@ -106,11 +110,18 @@ class PaymentTracker:
         self._validate_identifier(invoice_id, "invoice_id")
         with self._connection(write=True) as connection:
             state = self._load_state(connection, customer_id)
+            if bool(state.promise_invoice_id) != (state.promise_date is not None):
+                raise PaymentTrackerError("Stored promise state is incomplete")
             if (
                 state.promise_invoice_id == invoice_id
                 and state.promise_date == promised_date
             ):
                 return False
+            # CustomerState tracks one active promise; do not lose another invoice's follow-up.
+            if state.promise_invoice_id and state.promise_invoice_id != invoice_id:
+                raise ActivePromiseConflictError(
+                    "Customer already has an active promise for another invoice"
+                )
             updated_state = state.model_copy(
                 update={
                     "promise_invoice_id": invoice_id,

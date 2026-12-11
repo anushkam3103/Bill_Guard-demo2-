@@ -6,8 +6,12 @@ import unittest
 from datetime import date
 from pathlib import Path
 
-from agents.collections.payment_tracker import PaymentTracker, PaymentTrackerError
-from agents.collections.schemas import ActionType
+from agents.collections.payment_tracker import (
+    ActivePromiseConflictError,
+    PaymentTracker,
+    PaymentTrackerError,
+)
+from agents.collections.schemas import ActionType, CustomerState
 
 
 class PaymentTrackerTests(unittest.TestCase):
@@ -103,6 +107,35 @@ class PaymentTrackerTests(unittest.TestCase):
         )
         self.assertTrue(self.tracker.record_dispute("CUST-1", "INV-2"))
         self.assertFalse(self.tracker.record_dispute("CUST-1", "INV-2"))
+
+    def test_promise_for_another_invoice_does_not_replace_active_promise(self):
+        self.tracker.record_promise("CUST-1", "INV-1", date(2026, 12, 15))
+
+        with self.assertRaises(ActivePromiseConflictError):
+            self.tracker.record_promise("CUST-1", "INV-2", date(2026, 12, 20))
+
+        state = self.tracker.get_state("CUST-1")
+        self.assertEqual(state.promise_invoice_id, "INV-1")
+        self.assertEqual(state.promise_date, date(2026, 12, 15))
+
+    def test_updated_promise_date_for_same_invoice_is_saved(self):
+        self.tracker.record_promise("CUST-1", "INV-1", date(2026, 12, 15))
+
+        self.assertTrue(
+            self.tracker.record_promise("CUST-1", "INV-1", date(2026, 12, 20))
+        )
+        self.assertEqual(
+            self.tracker.get_state("CUST-1").promise_date,
+            date(2026, 12, 20),
+        )
+
+    def test_incomplete_persisted_promise_state_is_rejected(self):
+        self.tracker.save_state(
+            CustomerState(customer_id="CUST-1", promise_invoice_id="INV-1")
+        )
+
+        with self.assertRaises(PaymentTrackerError):
+            self.tracker.record_promise("CUST-1", "INV-2", date(2026, 12, 20))
 
     def test_clear_promise_only_clears_the_matching_invoice(self):
         self.tracker.record_promise(
