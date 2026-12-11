@@ -1,93 +1,133 @@
-import csv   
-import random 
-from collections import defaultdict # special dict that returns a default value if the key is not found (default=0)
-from datetime import date, timedelta  #timdelta : ex 5 days length of time 
-from decimal import Decimal
-from pathlib import Path # to work with file locations without typing slashes by hand 
- 
-SEED = 42    # same seed gives same random numbers, so we can reproduce the same results.
-AS_OF = date(2026, 5, 10) # our today 
-SLOW_REGION = "North" # region where customer pay late 
- 
-ROOT = Path(__file__).resolve().parents[1] #loc of projects main folder. This is the root of the project.
-DATA = ROOT / "data_improved" #data_imporved folder
-EVAL = DATA / "evaluation" # inside data/evaluation/ and holds the answer keys 
- 
-#takes the file location
-def read_csv(path):
-  with open(path, newline="", encoding="utf-8") as f:                  #with automatically closes the file after done
-        return list(csv.DictReader(f))                                 #read file as list of rows and each row is a dict ex : row['customer_id']
- 
-#to save rows to a file 
-def write_csv(path, rows, columns):
-    with open(path, "w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=columns) #that knows the column order.
-        writer.writeheader() #write 1st row(colm name)
-        writer.writerows(rows) #all data underneath
- 
- #loads the 3 stage 1 files we need 
-def load_inputs():
-    # loads the 15 customers 
-    customers = read_csv(DATA / "customers.csv")
-    invoices = read_csv(DATA / "invoices.csv")
-    labels = read_csv(EVAL / "ground_truth_labels.csv") # includes the defect answer key 
-    defective_ids = {row["invoice_id"] for row in labels} #collects the id of 60 defective invoices into a set
-    released = [inv for inv in invoices if inv["invoice_id"] not in defective_ids] # keeps the invoices which are not in defective list 
-    return customers, invoices, released
-    
- 
-def money(value):
-    return Decimal(value).quantize(Decimal("0.01")) # returns text rounded upto 2 decimal places.
+"""Generate synthetic collections data on top of the Stage 1 dataset.
 
-#creates the payment history  : pretends customers have paid just north pays late and others on time
-def build_payments(customers, released, rng): #rng:the random number maker 
-    region_of = {c["customer_id"]: c["region"] for c in customers} #to find region of every customer quickly
+Creates payment history, customer contacts, a simulated customer mailbox,
+past collection actions, and answer keys (ageing and DSO) for evaluation.
+Run from the project root:  python scripts/generate_collections_data.py
+"""
+
+import csv
+import random
+from collections import defaultdict
+from datetime import date, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+SEED = 42  # fixed seed so every run produces identical data
+AS_OF = date(2026, 5, 10)  # the "today" of our fake world
+SLOW_REGION = "North"  # customers here pay late
+
+ROOT = Path(__file__).resolve().parents[1]  # project root (scripts/ is one level down)
+DATA = ROOT / "data_improved"
+EVAL = DATA / "evaluation"  # answer keys live here; the agent never reads them
+
+
+class DataError(Exception):
+    """Raised when an input file is missing, unreadable or in the wrong format."""
+
+
+def read_csv(path, required_columns=()):
+    """Read a CSV file into a list of dict rows, failing with a clear message."""
+    try:
+        with open(path, newline="", encoding="utf-8") as f:
+            rows = list(csv.DictReader(f))
+    except FileNotFoundError as exc:
+        raise DataError(f"Missing input file: {path.name}") from exc
+    except (OSError, UnicodeDecodeError, csv.Error) as exc:
+        raise DataError(f"Could not read {path.name}: {exc}") from exc
+
+    if not rows:
+        raise DataError(f"{path.name} has no data rows")
+    # Catch renamed columns early instead of crashing later with a KeyError.
+    missing = [col for col in required_columns if col not in rows[0]]
+    if missing:
+        raise DataError(f"{path.name} is missing columns: {', '.join(missing)}")
+    return rows
+
+
+def write_csv(path, rows, columns):
+    """Write rows to a CSV file. Fails clearly if the file is locked (e.g. open in Excel)."""
+    try:
+        with open(path, "w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(f, fieldnames=columns)
+            writer.writeheader()
+            writer.writerows(rows)
+    except OSError as exc:
+        raise DataError(f"Could not write {path.name}: {exc}") from exc
+
+
+def load_inputs():
+    """Load the Stage 1 files and keep only invoices that passed pre-bill."""
+    customers = read_csv(DATA / "customers.csv", ["customer_id", "region"])
+    invoices = read_csv(
+        DATA / "invoices.csv",
+        ["invoice_id", "customer_id", "invoice_number", "invoice_date", "due_date", "total_amount"],
+    )
+    labels = read_csv(EVAL / "ground_truth_labels.csv", ["invoice_id"])
+    # Defective invoices were held at pre-bill, so they were never sent to customers.
+    defective_ids = {row["invoice_id"] for row in labels}
+    released = [inv for inv in invoices if inv["invoice_id"] not in defective_ids]
+    return customers, invoices, released
+
+
+def money(value):
+    """Convert a value to an exact amount rounded to the cent."""
+    return Decimal(value).quantize(Decimal("0.01"))
+
+
+def build_payments(customers, released, rng):
+    """Simulate payment history: North pays late, everyone else roughly on time."""
+    region_of = {c["customer_id"]: c["region"] for c in customers}
     payments = []
     for inv in released:
-        due = date.fromisoformat(inv["due_date"]) #turns the due date text into real date 
-        total = money(inv["total_amount"]) # read how much the invoice costs 
-        slow = region_of[inv["customer_id"]] == SLOW_REGION #is it yes or no for pay late
-        recent = due >= AS_OF - timedelta(days=100) #invoice due in last 100 day?
-        #to check the chance for a new invoice to be unpaid  all for north cutsomers 
-        if recent:
-            unpaid_chance = 0.55 if slow else 0.12 # north 55/100 else 12/100
-        else:#old invoices
-            unpaid_chance = 0.04 if slow else 0.0 #chance tiny 4/100 else 0
-        if rng.random() < unpaid_chance:
-            continue #skip this invoice
- 
-        delay = rng.randint(10, 50) if slow else rng.randint(-5, 5) #how many days after the due date the customer pays 
-        paid_on = due + timedelta(days=delay)#payment date = due date+ delay  #north pays 10-15 days late 
-        if paid_on > AS_OF:
-            continue #skip this invoice 
- 
-        amount = total #noramlly they pay total 
-        if recent and rng.random() < 0.12: # only 12/100 they pay partly
-            amount = money(total * Decimal(str(rng.choice([0.5, 0.6, 0.8])))) #pick half,60% or 80% of the invoice and us that as payment 
+        due = date.fromisoformat(inv["due_date"])
+        total = money(inv["total_amount"])
+        slow = region_of[inv["customer_id"]] == SLOW_REGION
+        recent = due >= AS_OF - timedelta(days=100)
 
-        #put one payment into thr box
+        # Recent invoices are far more likely to still be unpaid than old ones.
+        if recent:
+            unpaid_chance = 0.55 if slow else 0.12
+        else:
+            unpaid_chance = 0.04 if slow else 0.0
+        if rng.random() < unpaid_chance:
+            continue  # no payment created, so the invoice stays open
+
+        delay = rng.randint(10, 50) if slow else rng.randint(-5, 5)
+        paid_on = due + timedelta(days=delay)
+        if paid_on > AS_OF:
+            continue  # this payment would happen in the future, so it is still open
+
+        # Only recent invoices get part-payments; old part-payments would look unrealistic.
+        amount = total
+        if recent and rng.random() < 0.12:
+            amount = money(total * Decimal(str(rng.choice([0.5, 0.6, 0.8]))))
+
         payments.append({
-            "payment_id": f"PAY-{len(payments) + 1:05d}", # makes ID's like PAY-00001,PAY-00002
+            "payment_id": f"PAY-{len(payments) + 1:05d}",
             "invoice_id": inv["invoice_id"],
             "customer_id": inv["customer_id"],
             "payment_date": paid_on.isoformat(),
             "amount_paid": str(amount),
         })
     return payments
- 
-#who still owes money : find invoices where moeny still owed 
+
+
 def build_open_items(released, payments):
-    paid_by_invoice = defaultdict(Decimal) # creates a storage to track how much as been paid for each invoice.
-    for p in payments: # goes through ach payment 
-        paid_by_invoice[p["invoice_id"]] += Decimal(p["amount_paid"]) # add it to the invoices total 
-    open_items = []#unpaid invoices
+    """Return invoices that still have money owed, with the outstanding amount."""
+    paid_by_invoice = defaultdict(Decimal)
+    for p in payments:
+        paid_by_invoice[p["invoice_id"]] += Decimal(p["amount_paid"])
+
+    open_items = []
     for inv in released:
-        outstanding = money(inv["total_amount"]) - paid_by_invoice[inv["invoice_id"]] # what the customer still owes (invoice amount - money paid)
+        outstanding = money(inv["total_amount"]) - paid_by_invoice[inv["invoice_id"]]
         if outstanding > 0:
-            open_items.append({**inv, "outstanding": outstanding}) # save the invoice with one extra note of how much is still owned 
-    return open_items  #return unpaid invoices
+            open_items.append({**inv, "outstanding": outstanding})
+    return open_items
+
 
 def ageing_bucket(days):
+    """Group days overdue into the standard ageing buckets."""
     if days <= 0:
         return "current"
     if days <= 30:
@@ -97,9 +137,10 @@ def ageing_bucket(days):
     if days <= 90:
         return "61-90"
     return "90+"
- 
- 
+
+
 def build_ground_truth(customers, invoices, open_items):
+    """Build the answer keys: ageing per invoice and DSO per customer."""
     ageing_rows = []
     outstanding_by_customer = defaultdict(Decimal)
     for item in open_items:
@@ -112,19 +153,21 @@ def build_ground_truth(customers, invoices, open_items):
             "days_overdue": days,
             "ageing_bucket": ageing_bucket(days),
         })
- 
+
+    # DSO = outstanding / credit sales over the last 365 days * 365
     window_start = AS_OF - timedelta(days=365)
     sales_by_customer = defaultdict(Decimal)
     for inv in invoices:
         d = date.fromisoformat(inv["invoice_date"])
         if window_start < d <= AS_OF:
             sales_by_customer[inv["customer_id"]] += money(inv["total_amount"])
- 
+
     dso_rows = []
     for c in customers:
         cid = c["customer_id"]
         sales = sales_by_customer[cid]
         owed = outstanding_by_customer[cid]
+        # Guard against dividing by zero for a customer with no sales in the window.
         dso = (owed / sales * 365).quantize(Decimal("0.01")) if sales else Decimal("0.00")
         dso_rows.append({
             "customer_id": cid,
@@ -134,7 +177,9 @@ def build_ground_truth(customers, invoices, open_items):
         })
     return ageing_rows, dso_rows
 
+
 def build_contacts(customers):
+    """One fake contact per customer. Test inboxes only, as the brief requires."""
     rows = []
     for c in customers:
         cid = c["customer_id"]
@@ -144,9 +189,11 @@ def build_contacts(customers):
             "email": f"billguard.test+{cid.lower()}@example.com",
         })
     return rows
- 
- 
+
+
 def build_history(ageing_rows, rng):
+    """Seed past reminders so the agent has memory it must respect."""
+    # Find each customer's most overdue invoice.
     worst_days = {}
     worst_invoice = {}
     for row in ageing_rows:
@@ -154,7 +201,7 @@ def build_history(ageing_rows, rng):
         if row["days_overdue"] > worst_days.get(cid, -999):
             worst_days[cid] = row["days_overdue"]
             worst_invoice[cid] = row["invoice_id"]
- 
+
     history = []
     for cid, days in worst_days.items():
         if days > 30:
@@ -176,8 +223,10 @@ def build_history(ageing_rows, rng):
     for i, row in enumerate(history, start=1):
         row["history_id"] = f"HIS-{i:04d}"
     return history
- 
- 
+
+
+# Email wording per reply type. The generator knows each template's category,
+# so the label is always correct and can be used as ground truth.
 REPLY_TEMPLATES = {
     "dispute": [
         "We cannot pay invoice {inv}. The price does not match our purchase order.",
@@ -201,27 +250,34 @@ REPLY_TEMPLATES = {
     ],
 }
 REPLY_COUNTS = {"dispute": 6, "promise_to_pay": 8, "already_paid": 5, "query": 6}
- 
- 
+
+
 def build_replies(open_items, rng):
+    """Create the simulated customer mailbox, with hidden true labels."""
+    # Customers only reply about invoices that are already overdue.
     candidates = [
         i for i in open_items
         if date.fromisoformat(i["due_date"]) < AS_OF - timedelta(days=3)
     ]
     rng.shuffle(candidates)
+
     replies = []
     for category, count in REPLY_COUNTS.items():
         for _ in range(count):
             if not candidates:
-                break
+                break  # ran out of overdue invoices; each gets at most one reply
             inv = candidates.pop()
             due = date.fromisoformat(inv["due_date"])
+
             reply_date = AS_OF - timedelta(days=rng.randint(2, 30))
             if reply_date <= due:
-                reply_date = due + timedelta(days=1)
+                reply_date = due + timedelta(days=1)  # a reply can't predate the due date
+
+            # Some promised dates end up in the past, which gives us missed promises.
             promised = None
             if category == "promise_to_pay":
                 promised = reply_date + timedelta(days=rng.randint(5, 20))
+
             text = rng.choice(REPLY_TEMPLATES[category]).format(
                 inv=inv["invoice_number"],
                 date=f"{promised.day} {promised:%B %Y}" if promised else "",
@@ -235,14 +291,16 @@ def build_replies(open_items, rng):
                 "true_category": category,
                 "true_promised_date": promised.isoformat() if promised else "",
             })
-    rng.shuffle(replies)
+
+    rng.shuffle(replies)  # mix categories so the mailbox isn't sorted by type
     for i, row in enumerate(replies, start=1):
         row["reply_id"] = f"REPLY-{i:03d}"
+        # Every 5th reply is held out as the 20% test set required by the brief.
         row["split"] = "test" if i % 5 == 0 else "dev"
     return replies
- 
- 
-if __name__ == "__main__":
+
+
+def main():
     rng = random.Random(SEED)
     customers, invoices, released = load_inputs()
     payments = build_payments(customers, released, rng)
@@ -251,7 +309,7 @@ if __name__ == "__main__":
     contacts = build_contacts(customers)
     history = build_history(ageing_rows, rng)
     replies = build_replies(open_items, rng)
- 
+
     write_csv(DATA / "payments.csv", payments,
               ["payment_id", "invoice_id", "customer_id", "payment_date", "amount_paid"])
     write_csv(DATA / "customer_contacts.csv", contacts,
@@ -265,9 +323,17 @@ if __name__ == "__main__":
               ["invoice_id", "customer_id", "amount_outstanding", "days_overdue", "ageing_bucket"])
     write_csv(EVAL / "ground_truth_dso.csv", dso_rows,
               ["customer_id", "total_outstanding", "credit_sales_365d", "dso_days"])
- 
+
     print("As-of date:", AS_OF)
     print("Payments:", len(payments), "| Open invoices:", len(open_items))
     print("Replies:", len(replies), "| History actions:", len(history))
     print("Done. Files written to data_improved/")
- 
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except DataError as exc:
+        # Expected problem (missing or locked file): short message, no stack trace.
+        print(f"Data error: {exc}")
+        raise SystemExit(1)
