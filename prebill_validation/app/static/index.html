@@ -1,0 +1,654 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BillGuard | Invoice review</title>
+  <style>
+    :root{font-family:Inter,Segoe UI,Arial,sans-serif;color:#17233b;background:#f4f7fb}
+    *{box-sizing:border-box}
+    body{margin:0}
+    button,input{font:inherit}
+    button{border:0;border-radius:8px;padding:10px 14px;background:#087f75;color:#fff;cursor:pointer;font-weight:600}
+    button:hover{filter:brightness(.94)}
+    button.secondary{background:#e8eef5;color:#17233b}
+    .app-shell{display:grid;grid-template-columns:245px minmax(0,1fr);min-height:100vh}
+    .sidebar{background:#102542;color:#fff;padding:26px 16px;display:flex;flex-direction:column;gap:32px}
+    .brand{padding:0 12px}.brand strong{display:block;font-size:22px}.brand small{color:#b7c8df}
+    .nav-list{display:grid;gap:8px}
+    .nav-item{display:flex;justify-content:space-between;align-items:center;text-align:left;background:transparent;color:#dbe6f3}
+    .nav-item:hover,.nav-item.active{background:#1b3c60;color:#fff}
+    .nav-count{min-width:24px;padding:2px 7px;border-radius:99px;background:#087f75;text-align:center;font-size:12px}
+    .sidebar-note{margin-top:auto;padding:12px;color:#b7c8df;font-size:12px;line-height:1.5}
+    .main-content{min-width:0;width:100%;max-width:1440px;margin:0 auto;padding:30px}
+    .page-header{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:24px}
+    .eyebrow{margin:0 0 6px;color:#68778d;font-size:12px;letter-spacing:.1em;text-transform:uppercase}
+    h1{margin:0;font-size:27px}.page-subtitle{margin:6px 0 0;color:#68778d}
+    .screen.hidden,.hidden{display:none!important}
+    .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:14px}
+    .card,.panel{background:#fff;border:1px solid #e1e7f0;border-radius:12px;padding:18px}
+    .card span{display:block;color:#68778d;font-size:13px}
+    .card strong{display:block;font-size:27px;margin-top:8px;color:#0b6b63}
+    .dashboard-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:18px}
+    .dashboard-grid h2,.panel h2{margin:0 0 8px;font-size:19px}
+    .panel{margin-top:16px}
+    .panel-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+    .notice,.muted{color:#68778d;font-size:13px}
+    .table-wrap{overflow:auto}
+    table{width:100%;border-collapse:collapse;margin-top:14px;font-size:14px}
+    th,td{text-align:left;padding:11px 8px;border-bottom:1px solid #edf0f5;vertical-align:top}
+    th{color:#52627a;font-size:12px;text-transform:uppercase;white-space:nowrap}
+    .invoice-link{padding:0;background:transparent;color:#087f75;text-decoration:underline;text-align:left}
+    .invoice-link:hover{filter:none;color:#075e56}
+    .pill{display:inline-block;padding:4px 8px;border-radius:999px;background:#fff4d8;color:#805900;font-size:12px}
+    .pill.passed,.pill.matched{background:#dcfce7;color:#166534}
+    .pill.present{background:#e0f2fe;color:#075985}
+    .pill.flagged,.pill.needs_review,.pill.mismatch,.pill.missing{background:#fee4e2;color:#b42318}
+    .pill.released{background:#e8eef5;color:#17233b}
+    .back-button{margin-bottom:14px}
+    .detail-header{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}
+    .detail-header h2{margin:0 0 5px}
+    .detail-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:16px 0}
+    .fact{padding:12px;border:1px solid #edf0f5;border-radius:8px}
+    .fact span{display:block;color:#68778d;font-size:12px;margin-bottom:5px}
+    .document-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+    .source-card{border:1px solid #e1e7f0;border-radius:9px;padding:14px;min-width:0}
+    .source-heading{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+    .source-heading h3{margin:0;font-size:16px}
+    .source-statuses{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+    .document-preview{margin-top:12px;padding:14px;background:#fbfcfe;border:1px solid #edf0f5;border-radius:7px}
+    .document-kicker{margin:0;color:#68778d;font-size:11px;letter-spacing:.08em;text-transform:uppercase}
+    .document-number{margin:3px 0 12px;font-size:17px;font-weight:700}
+    .document-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+    .document-fields div{min-width:0}
+    .document-fields dt{color:#68778d;font-size:11px}
+    .document-fields dd{margin:3px 0 0;font-size:13px;font-weight:600;overflow-wrap:anywhere}
+    .document-preview table{font-size:12px;margin-top:8px}
+    .document-preview th,.document-preview td{padding:6px 4px}
+    .document-link{display:inline-block;margin-top:12px;font-weight:600;color:#087f75}
+    .document-note{margin:10px 0 0;color:#68778d;font-size:13px}
+    .decision{padding:14px;border-radius:9px;background:#f4f7fb}
+    .decision.passed{border-left:4px solid #16a34a}
+    .decision.flagged,.decision.needs_review{border-left:4px solid #dc2626}
+    .decision p{margin:7px 0 0;line-height:1.45}
+    .draft-suggestion{margin-top:14px;padding:12px;border:1px solid #b7dfd8;border-radius:8px;background:#f0fdfa}
+    .draft-suggestion-head{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+    .draft-suggestion p{margin:7px 0 0;line-height:1.45}
+    .proposal-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
+    .proposal-grid label,.evidence-form label{display:grid;gap:5px;color:#52627a;font-size:12px}
+    .evidence-form input,.evidence-form select,.evidence-form textarea{width:100%;padding:8px;border:1px solid #ccd5e2;border-radius:6px;color:#17233b}
+    .proposal-line{margin-top:12px;padding:12px;border:1px solid #e1e7f0;border-radius:8px}
+    .proposal-line h4{margin:0 0 8px}
+    .invoice-comparison{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+    .invoice-snapshot{padding:12px;border:1px solid #e1e7f0;border-radius:8px}
+    .invoice-snapshot h3{margin:0 0 10px}
+    .reviewer-comments{display:grid;gap:8px;margin:12px 0}
+    .reviewer-comment{padding:10px;border:1px solid #edf0f5;border-radius:8px}
+    .reviewer-comment p{margin:6px 0 0;white-space:pre-wrap}
+    .evidence-form{display:grid;gap:12px;margin-top:12px}
+    .evidence-attestations{display:flex;gap:14px;flex-wrap:wrap}
+    .evidence-attestations label{display:flex;align-items:center;gap:6px}
+    .evidence-attestations input{width:auto}
+    .attached-evidence{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
+    .attached-evidence a{color:#087f75}
+    .findings{margin:12px 0 0;padding-left:20px}
+    .findings li{margin:7px 0}
+    .error-banner{margin-bottom:14px;padding:12px 14px;border-radius:8px;background:#fee4e2;color:#b42318}
+    .empty-state{padding:24px 8px;text-align:center;color:#68778d}
+    .footer-note{margin-top:24px;color:#68778d;font-size:12px}
+    @media(max-width:800px){
+      .app-shell{grid-template-columns:1fr}
+      .sidebar{padding:14px;gap:14px}
+      .brand{padding:0 4px}
+      .nav-list{display:flex;overflow:auto}
+      .nav-item{white-space:nowrap}
+      .sidebar-note{display:none}
+      .main-content{padding:20px 14px}
+    }
+    @media(max-width:560px){
+      .dashboard-grid{grid-template-columns:1fr}
+      .page-header{align-items:flex-start}
+      h1{font-size:23px}
+    }
+  </style>
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar">
+    <div class="brand"><strong>BillGuard</strong><small>Synthetic review workspace</small></div>
+    <nav class="nav-list" aria-label="Main navigation">
+      <button class="nav-item active" data-page="dashboard" onclick="showPage('dashboard')">Dashboard</button>
+      <button class="nav-item" data-page="invoices" onclick="showPage('invoices')">Invoices</button>
+      <button class="nav-item" data-page="approvals" onclick="showPage('approvals')">
+        <span>Approvals</span><span class="nav-count" id="approval-count">0</span>
+      </button>
+    </nav>
+    <div class="sidebar-note">Local pre-bill demo only.<br>Invoice release requires owner approval.</div>
+  </aside>
+
+  <main class="main-content">
+    <header class="page-header">
+      <div>
+        <p class="eyebrow">Order-to-cash · Synthetic demo</p>
+        <h1 id="page-title">Dashboard</h1>
+        <p class="page-subtitle" id="page-subtitle">Pre-bill invoice validation and owner approvals.</p>
+      </div>
+    </header>
+    <div id="error-banner" class="error-banner hidden" role="alert"></div>
+
+    <section class="screen" id="dashboard-screen">
+      <div class="cards" id="dashboard-cards"></div>
+      <div class="dashboard-grid">
+        <section class="panel">
+          <h2>Invoice validation</h2>
+          <p class="muted">Open an invoice to review its source documents, then validate it to see matches and discrepancies.</p>
+          <button onclick="showPage('invoices')">Open invoices</button>
+        </section>
+        <section class="panel">
+          <h2>Owner approvals</h2>
+          <p class="muted">Only invoices that passed validation can be released.</p>
+          <button class="secondary" onclick="showPage('approvals')">Review passed invoices</button>
+        </section>
+      </div>
+    </section>
+
+    <section class="screen hidden" id="invoices-screen">
+      <section class="panel" id="invoice-list-view">
+        <div class="panel-head">
+          <div><h2>All invoices</h2><div class="notice" id="invoice-count"></div></div>
+          <button class="secondary" onclick="loadInvoices()">Refresh</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Invoice</th><th>Customer</th><th>PO</th><th>Due</th><th>Status</th></tr></thead>
+            <tbody id="invoice-list"></tbody>
+          </table>
+        </div>
+      </section>
+      <section class="panel hidden" id="invoice-detail-view">
+        <button class="secondary back-button" onclick="backToInvoices()">← Back to invoices</button>
+        <div id="invoice-detail"></div>
+      </section>
+    </section>
+
+    <section class="screen hidden" id="approvals-screen">
+      <section class="panel">
+        <div class="panel-head">
+          <div><h2>Passed invoices awaiting approval</h2>
+            <div class="notice">Review the validation result before approving release.</div></div>
+          <button class="secondary" onclick="loadApprovals()">Refresh</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Invoice</th><th>Customer</th><th>PO</th><th>Due</th><th>Status</th><th>Action</th></tr></thead>
+            <tbody id="approval-list"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+
+    <p class="footer-note">Development preview only. Production requires Parkar Azure hosting and authenticated owner identity.</p>
+  </main>
+</div>
+<script>
+const ownerEmail = () => prompt("Configured owner email for this local demo", "owner@example.test");
+let invoiceRows = [];
+let selectedInvoice = null;
+let selectedValidation = null;
+
+async function api(url, options={}) {
+  const response = await fetch(url, {headers:{"Content-Type":"application/json"}, ...options});
+  const body = await response.json();
+  if (!response.ok) throw new Error(body.detail || response.statusText);
+  return body;
+}
+
+function escapeHtml(value) {
+  const entities = {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"};
+  return String(value === null || value === undefined ? "" : value)
+    .replace(/[&<>"']/g, character => entities[character]);
+}
+
+function showError(error) {
+  const banner = document.getElementById("error-banner");
+  banner.textContent = error.message;
+  banner.classList.remove("hidden");
+}
+
+function clearError() {
+  const banner = document.getElementById("error-banner");
+  banner.textContent = "";
+  banner.classList.add("hidden");
+}
+
+function setPage(page) {
+  document.querySelectorAll(".screen").forEach(screen => screen.classList.add("hidden"));
+  document.getElementById(`${page}-screen`).classList.remove("hidden");
+  document.querySelectorAll(".nav-item").forEach(item => {
+    item.classList.toggle("active", item.dataset.page === page);
+  });
+  const labels = {
+    dashboard:["Dashboard","Pre-bill invoice validation and owner approvals."],
+    invoices:["Invoices","Review the invoice and its source documents before validation."],
+    approvals:["Approvals","Invoices that passed validation and are waiting for owner approval."]
+  };
+  document.getElementById("page-title").textContent = labels[page][0];
+  document.getElementById("page-subtitle").textContent = labels[page][1];
+  clearError();
+}
+
+async function showPage(page) {
+  setPage(page);
+  try {
+    if (page === "dashboard") await loadDashboard();
+    if (page === "invoices") {
+      document.getElementById("invoice-list-view").classList.remove("hidden");
+      document.getElementById("invoice-detail-view").classList.add("hidden");
+      await loadInvoices();
+    }
+    if (page === "approvals") await loadApprovals();
+  } catch(error) {
+    showError(error);
+  }
+}
+
+async function loadDashboard() {
+  const data = await api("/api/dashboard");
+  const counts = data.invoice_counts || {};
+  const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
+  const metrics = [
+    ["Customers",data.customers],
+    ["Invoices",total],
+    ["Pending checks",counts.pending || 0],
+    ["Flagged",counts.flagged || 0],
+    ["Passed · awaiting approval",counts.passed || 0]
+  ];
+  document.getElementById("dashboard-cards").innerHTML = metrics.map(([label,value]) =>
+    `<div class="card"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`
+  ).join("");
+  document.getElementById("approval-count").textContent = counts.passed || 0;
+}
+
+async function loadInvoices() {
+  try {
+    invoiceRows = await api("/api/invoices?limit=500");
+    document.getElementById("invoice-count").textContent = `${invoiceRows.length} invoices`;
+    document.getElementById("invoice-list").innerHTML = invoiceRows.map(row =>
+      `<tr>
+        <td><button class="invoice-link" data-invoice-id="${escapeHtml(row.invoice_id)}"
+            data-invoice-status="${escapeHtml(row.status)}">${escapeHtml(row.invoice_number)}</button>
+          <br><span class="muted">${escapeHtml(row.invoice_id)}</span></td>
+        <td>${escapeHtml(row.customer_id)}</td><td>${escapeHtml(row.po_number)}</td>
+        <td>${escapeHtml(row.due_date)}</td>
+        <td><span class="pill ${escapeHtml(row.status)}">${escapeHtml(row.status)}</span></td>
+      </tr>`
+    ).join("");
+    document.querySelectorAll("#invoice-list [data-invoice-id]").forEach(button =>
+      button.addEventListener("click", () => openInvoice(button.dataset.invoiceId, button.dataset.invoiceStatus))
+    );
+  } catch(error) {
+    showError(error);
+  }
+}
+
+async function openInvoice(invoiceId, status) {
+  clearError();
+  try {
+    const summary = invoiceRows.find(row => row.invoice_id === invoiceId);
+    if (!summary) throw new Error("Invoice summary is unavailable. Refresh the invoice list.");
+    selectedInvoice = {...summary, status:summary.status || status || "pending"};
+    selectedValidation = null;
+    setPage("invoices");
+    document.getElementById("invoice-list-view").classList.add("hidden");
+    document.getElementById("invoice-detail-view").classList.remove("hidden");
+    renderInvoiceDetail();
+    window.scrollTo(0, 0);
+  } catch(error) {
+    showError(error);
+  }
+}
+
+function renderInvoiceDetail() {
+  const invoice = selectedInvoice;
+  const po = invoice.po || {};
+  const shipment = invoice.shipment;
+  const acceptance = invoice.acceptance;
+  const validation = selectedValidation;
+  const checks = new Map((validation?.evidence_checks || []).map(check => [check.document, check]));
+  const checkBadge = (name, available) => {
+    const check = checks.get(name);
+    const status = check ? check.status : (available ? "not_checked" : "missing");
+    return `<span class="pill ${escapeHtml(status)}">${escapeHtml(status.replaceAll("_"," "))}</span>`;
+  };
+  const poLines = (po.lines || []).map(line =>
+    `<tr><td>${escapeHtml(line.description)}</td><td>${escapeHtml(line.quantity)}</td>
+     <td>${escapeHtml(line.unit)}</td><td>${escapeHtml(line.unit_price)}</td></tr>`
+  ).join("");
+  const shipmentLines = (shipment?.lines || []).map(line =>
+    `<tr><td>${escapeHtml(line.description)}</td><td>${escapeHtml(line.quantity)}</td>
+     <td>${escapeHtml(line.unit)}</td></tr>`
+  ).join("");
+  const invoiceLines = (invoice.lines || []).map(line =>
+    `<tr><td>${escapeHtml(line.description)}</td><td>${escapeHtml(line.quantity)}</td>
+     <td>${escapeHtml(line.unit)}</td><td>${escapeHtml(line.unit_price)}</td>
+     <td>${escapeHtml(line.amount)}</td></tr>`
+  ).join("");
+  const documents = validation ? `
+    <article class="source-card">
+      <div class="source-heading"><h3>Purchase order</h3>${checkBadge("Purchase order", Boolean(invoice.po))}</div>
+      <div class="source-statuses"><span class="muted">Terms &amp; freight</span>
+        ${checkBadge("PO terms and freight", Boolean(invoice.po))}</div>
+      ${po ? `<div class="document-preview">
+        <p class="document-kicker">Purchase Order</p>
+        <p class="document-number">${escapeHtml(po.po_number)}</p>
+        <dl class="document-fields">
+          <div><dt>Payment terms</dt><dd>${escapeHtml(po.terms)}</dd></div>
+          <div><dt>Freight included</dt><dd>${po.freight_included ? "Yes" : "No"}</dd></div>
+        </dl>
+        <table><thead><tr><th>Item</th><th>Qty</th><th>Unit</th><th>Unit price</th></tr></thead>
+          <tbody>${poLines}</tbody></table>
+      </div>` : `<p class="document-note">No purchase order record is linked.</p>`}
+    </article>
+    <article class="source-card">
+      <div class="source-heading"><h3>Shipment record</h3>${checkBadge("Shipment record", Boolean(shipment))}</div>
+      ${shipment ? `<div class="document-preview">
+        <p class="document-kicker">Shipment record</p>
+        <p class="document-number">${escapeHtml(shipment.shipment_id)}</p>
+        <dl class="document-fields">
+          <div><dt>Purchase order</dt><dd>${escapeHtml(shipment.po_number)}</dd></div>
+        </dl>
+        <table><thead><tr><th>Item</th><th>Qty</th><th>Unit</th></tr></thead>
+          <tbody>${shipmentLines}</tbody></table>
+      </div>` : `<p class="document-note">No shipment record is linked.</p>`}
+    </article>
+    <article class="source-card">
+      <div class="source-heading"><h3>Acceptance certificate</h3>
+        ${checkBadge("Acceptance certificate", Boolean(acceptance && acceptance.signed && invoice.acceptance_received))}</div>
+      ${acceptance ? `<div class="document-preview">
+        <p class="document-kicker">Acceptance Certificate</p>
+        <p class="document-number">${escapeHtml(acceptance.acceptance_id)}</p>
+        <dl class="document-fields">
+          <div><dt>Invoice</dt><dd>${escapeHtml(acceptance.invoice_id)}</dd></div>
+          <div><dt>Signature</dt><dd>${acceptance.signed ? "Signed" : "Not signed"}</dd></div>
+        </dl>
+        ${acceptance.document_path
+          ? `<a class="document-link" href="/api/invoices/${encodeURIComponent(invoice.invoice_id)}/documents/acceptance" target="_blank" rel="noopener">Open certificate PDF</a>`
+          : `<p class="document-note">No certificate file is available.</p>`}
+      </div>` : `<p class="document-note">No acceptance certificate is linked to this invoice.</p>`}
+    </article>` : "";
+  const findings = validation
+    ? (validation.variances || []).map(item =>
+        `<li><strong>${escapeHtml(item.code.replaceAll("_"," "))}:</strong> ${escapeHtml(item.description)}</li>`
+      ).join("")
+    : "";
+  const draftSuggestion = validation && validation.decision !== "passed"
+    ? `<div class="draft-suggestion">
+         <div class="draft-suggestion-head">
+           <strong>Suggested next step · Mock</strong><span class="muted">Not sent or applied</span>
+         </div>
+         <p>${escapeHtml(validation.draft_fix)}</p>
+       </div>`
+    : "";
+  const correctionDraft = invoice.correction_draft || validation?.correction_draft;
+  const renderInvoiceSnapshot = (title, snapshot) => `
+    <article class="invoice-snapshot">
+      <h3>${title}</h3>
+      <dl class="document-fields">
+        <div><dt>Payment terms</dt><dd>${escapeHtml(snapshot.payment_terms)}</dd></div>
+        <div><dt>Freight</dt><dd>${escapeHtml(snapshot.freight)}</dd></div>
+        <div><dt>Stated total</dt><dd>${escapeHtml(snapshot.stated_total)}</dd></div>
+      </dl>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Description</th><th>Qty</th><th>Unit</th><th>Unit price</th><th>Amount</th></tr></thead>
+        <tbody>${(snapshot.lines || []).map(line => `
+          <tr><td>${escapeHtml(line.description)}</td><td>${escapeHtml(line.quantity)}</td>
+          <td>${escapeHtml(line.unit)}</td><td>${escapeHtml(line.unit_price)}</td>
+          <td>${escapeHtml(line.amount)}</td></tr>`).join("")}</tbody>
+      </table></div>
+    </article>`;
+  const comments = correctionDraft?.comments || [];
+  const correctionProposal = correctionDraft
+    ? `<section class="panel">
+        <h2>Suggested correction · reviewer view only</h2>
+        <p class="muted">This is a static suggestion. It does not change the submitted invoice and cannot be edited or applied here.</p>
+        <div class="invoice-comparison">
+          ${renderInvoiceSnapshot("Submitted invoice", correctionDraft.original)}
+          ${renderInvoiceSnapshot("Suggested invoice", correctionDraft.proposed)}
+        </div>
+        <h3>Reviewer comments</h3>
+        <div class="reviewer-comments">
+          ${comments.length ? comments.map(item => `
+            <article class="reviewer-comment">
+              <strong>${escapeHtml(item.reviewer_email)}</strong>
+              <span class="muted"> · ${escapeHtml(item.created_at)}</span>
+              <p>${escapeHtml(item.comment)}</p>
+            </article>`).join("") : `<p class="muted">No comments yet.</p>`}
+        </div>
+        <form id="correction-comment-form" class="evidence-form" onsubmit="addCorrectionComment(event)">
+          <div class="proposal-grid">
+            <label>Reviewer email<input name="reviewer_email" type="email" required maxlength="254"></label>
+            <label>Comment<textarea name="comment" rows="3" required maxlength="2000"></textarea></label>
+          </div>
+          <button type="submit">Add comment</button>
+        </form>
+      </section>`
+    : "";
+  const attachedEvidence = (invoice.reviewer_evidence || []).map(item =>
+    `<a href="${escapeHtml(item.url)}" target="_blank" rel="noopener">
+       ${escapeHtml(item.original_filename)} · ${escapeHtml(item.document_type.replaceAll("_"," "))}
+     </a>`
+  ).join("");
+  const holdEvidence = validation?.decision === "needs_review"
+    ? `<section class="panel">
+        <h2>Resolve missing or ambiguous evidence</h2>
+        <p class="muted">Attach a supporting PDF and attest that its source details match. Only confirmed evidence is used on the next validation. Uploading does not release the invoice.</p>
+        ${attachedEvidence ? `<div class="attached-evidence">${attachedEvidence}</div>` : ""}
+        <form id="hold-evidence-form" class="evidence-form">
+          <div class="proposal-grid">
+            <label>Document type
+              <select name="document_type" required>
+                <option value="acceptance_certificate">Acceptance certificate</option>
+                <option value="shipment_record">Shipment record</option>
+                <option value="other">Other supporting document</option>
+              </select>
+            </label>
+            <label>PDF file<input name="file" type="file" accept="application/pdf,.pdf" required></label>
+            <label>Shipment reference (for shipment records)<input name="shipment_reference" maxlength="120"></label>
+          </div>
+          <div class="evidence-attestations">
+            <label><input name="invoice_matches" type="checkbox"> Document matches this invoice</label>
+            <label><input name="signed" type="checkbox"> Acceptance is signed</label>
+            <label><input name="po_matches" type="checkbox"> Shipment record matches this PO</label>
+          </div>
+          <button type="button" onclick="uploadReviewEvidence()">Attach PDF and revalidate</button>
+        </form>
+      </section>`
+    : "";
+  const result = validation
+    ? `<div class="decision ${escapeHtml(validation.decision)}">
+         <strong>Validation: ${escapeHtml(validation.decision)}</strong>
+         <p>${escapeHtml(validation.explanation)}</p>
+         ${findings ? `<ul class="findings">${findings}</ul>` : "<p>All configured checks passed.</p>"}
+         ${draftSuggestion}
+         <p><strong>Calculation:</strong> ${escapeHtml(validation.calculation_working)}</p>
+         <p><strong>Calculated total:</strong> ${escapeHtml(validation.calculated_total)}</p>
+       </div>`
+    : `<p class="muted">Validate this invoice to compare its source documents and see any pass or flag reasons.</p>`;
+  document.getElementById("invoice-detail").innerHTML = `
+    <div class="detail-header">
+      <div><h2>${escapeHtml(invoice.invoice_number)}</h2>
+        <span class="muted">${escapeHtml(invoice.invoice_id)} · ${escapeHtml(invoice.customer_id)}</span></div>
+      <div><span class="pill ${escapeHtml(invoice.status)}">${escapeHtml(invoice.status)}</span>
+        <button onclick="validateSelectedInvoice()">Validate invoice</button></div>
+    </div>
+    <div class="detail-facts">
+      <div class="fact"><span>Purchase order</span><strong>${escapeHtml(invoice.po_number)}</strong></div>
+      <div class="fact"><span>Invoice date</span><strong>${escapeHtml(invoice.invoice_date)}</strong></div>
+      <div class="fact"><span>Due date</span><strong>${escapeHtml(invoice.due_date)}</strong></div>
+      <div class="fact"><span>Payment terms</span><strong>${escapeHtml(invoice.payment_terms)}</strong></div>
+      <div class="fact"><span>Stated total</span><strong>${escapeHtml(invoice.stated_total)}</strong></div>
+    </div>
+    <section class="panel">
+      <div class="panel-head"><h2>Invoice document</h2>
+        <span class="muted">Amount check ${checkBadge("Invoice amounts", true)}</span></div>
+      <div class="document-preview">
+        <p class="document-kicker">Supplier Invoice</p>
+        <p class="document-number">${escapeHtml(invoice.invoice_number)}</p>
+        <dl class="document-fields">
+          <div><dt>Payment terms</dt><dd>${escapeHtml(invoice.payment_terms)}</dd></div>
+          <div><dt>Freight</dt><dd>${escapeHtml(invoice.freight)}</dd></div>
+          <div><dt>Stated total</dt><dd>${escapeHtml(invoice.stated_total)}</dd></div>
+          <div><dt>Purchase order</dt><dd>${escapeHtml(invoice.po_number)}</dd></div>
+        </dl>
+      </div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Description</th><th>Quantity</th><th>Unit</th><th>Unit price</th><th>Amount</th></tr></thead>
+        <tbody>${invoiceLines}</tbody>
+      </table></div>
+    </section>
+    ${validation ? `<section class="panel">
+      <h2>Source documents</h2>
+      <p class="muted">Review the purchase order, shipment record, and acceptance certificate used for this invoice.</p>
+      <div class="document-grid">${documents}</div>
+    </section>` : ""}
+    <section class="panel">
+      <h2>Validation result</h2>${result}
+    </section>`;
+  if (correctionProposal || holdEvidence) {
+    document.getElementById("invoice-detail").insertAdjacentHTML(
+      "beforeend", `${correctionProposal || ""}${holdEvidence || ""}`
+    );
+  }
+}
+
+async function validateSelectedInvoice() {
+  if (!selectedInvoice) return;
+  clearError();
+  try {
+    const invoiceId = selectedInvoice.invoice_id;
+    selectedValidation = await api(
+      `/api/invoices/${encodeURIComponent(invoiceId)}/check`,
+      {method:"POST"}
+    );
+    const detail = await api(`/api/invoices/${encodeURIComponent(invoiceId)}`);
+    const proposalStatus = selectedValidation.correction_draft?.status;
+    detail.status = ["passed","released"].includes(proposalStatus)
+      ? proposalStatus : selectedValidation.decision;
+    selectedInvoice = detail;
+    renderInvoiceDetail();
+    await loadDashboard();
+  } catch(error) {
+    showError(error);
+  }
+}
+
+async function addCorrectionComment(event) {
+  event.preventDefault();
+  const form = document.getElementById("correction-comment-form");
+  if (!form || !selectedInvoice) return;
+  try {
+    const body = await api(
+      `/api/invoices/${encodeURIComponent(selectedInvoice.invoice_id)}/correction-draft/comments`,
+      {
+        method:"POST",
+        body:JSON.stringify({
+          reviewer_email:form.elements.reviewer_email.value,
+          comment:form.elements.comment.value
+        })
+      }
+    );
+    selectedInvoice.correction_draft.comments.push(body.comment);
+    renderInvoiceDetail();
+  } catch(error) {
+    showError(error);
+  }
+}
+
+async function uploadReviewEvidence() {
+  const form = document.getElementById("hold-evidence-form");
+  if (!form) return;
+  const file = form.elements.file.files[0];
+  if (!file) {
+    showError(new Error("Choose a PDF supporting document."));
+    return;
+  }
+  const reviewerEmail = prompt("Reviewer email for this evidence attestation", "reviewer@example.test");
+  if (!reviewerEmail) return;
+  const query = new URLSearchParams({
+    document_type:form.elements.document_type.value,
+    reviewer_email:reviewerEmail,
+    filename:file.name,
+    invoice_matches:String(form.elements.invoice_matches.checked),
+    signed:String(form.elements.signed.checked),
+    po_matches:String(form.elements.po_matches.checked),
+    shipment_reference:form.elements.shipment_reference.value
+  });
+  clearError();
+  try {
+    const response = await fetch(
+      `/api/invoices/${encodeURIComponent(selectedInvoice.invoice_id)}/evidence?${query}`,
+      {method:"POST",headers:{"Content-Type":"application/pdf"},body:file}
+    );
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.detail || response.statusText);
+    selectedInvoice = await api(`/api/invoices/${encodeURIComponent(selectedInvoice.invoice_id)}`);
+    selectedInvoice.status = body.validation.decision;
+    selectedValidation = body.validation;
+    renderInvoiceDetail();
+    await Promise.all([loadInvoices(), loadDashboard()]);
+  } catch(error) {
+    showError(error);
+  }
+}
+
+async function backToInvoices() {
+  selectedInvoice = null;
+  selectedValidation = null;
+  document.getElementById("invoice-detail-view").classList.add("hidden");
+  document.getElementById("invoice-list-view").classList.remove("hidden");
+  await loadInvoices();
+}
+
+async function loadApprovals() {
+  try {
+    const rows = await api("/api/invoices?status=passed&limit=500");
+    invoiceRows = rows;
+    document.getElementById("approval-count").textContent = rows.length;
+    document.getElementById("approval-list").innerHTML = rows.length
+      ? rows.map(row => `<tr>
+          <td><button class="invoice-link" data-invoice-id="${escapeHtml(row.invoice_id)}"
+              data-invoice-status="passed">${escapeHtml(row.invoice_number)}</button>
+            <br><span class="muted">${escapeHtml(row.invoice_id)}</span></td>
+          <td>${escapeHtml(row.customer_id)}</td><td>${escapeHtml(row.po_number)}</td>
+          <td>${escapeHtml(row.due_date)}</td><td><span class="pill passed">passed</span></td>
+          <td><button data-approve-invoice="${escapeHtml(row.invoice_id)}">Approve release</button></td>
+        </tr>`).join("")
+      : `<tr><td colspan="6" class="empty-state">No passed invoices are waiting for approval.</td></tr>`;
+    document.querySelectorAll("#approval-list [data-invoice-id]").forEach(button =>
+      button.addEventListener("click", () => openInvoice(button.dataset.invoiceId, button.dataset.invoiceStatus))
+    );
+    document.querySelectorAll("#approval-list [data-approve-invoice]").forEach(button =>
+      button.addEventListener("click", () => approveInvoice(button.dataset.approveInvoice))
+    );
+  } catch(error) {
+    showError(error);
+  }
+}
+
+async function approveInvoice(invoiceId) {
+  const email = ownerEmail();
+  if (!email) return;
+  try {
+    await api(`/api/invoices/${encodeURIComponent(invoiceId)}/approve-release`, {
+      method:"POST",body:JSON.stringify({owner_email:email})
+    });
+    await Promise.all([loadApprovals(), loadDashboard()]);
+  } catch(error) {
+    showError(error);
+  }
+}
+
+showPage("dashboard");
+</script>
+</body>
+</html>
