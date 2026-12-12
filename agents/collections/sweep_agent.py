@@ -15,7 +15,7 @@ from agents.collections.checker import (
     check_account_assessment,
     check_group_dso,
 )
-from agents.collections.llm_client import LLMError
+from agents.collections.llm_client import LLMError, LLMOutputError
 from agents.collections.schemas import (
     AccountAssessment,
     ActionType,
@@ -55,6 +55,7 @@ contacted."""
 
 # The business owner should confirm this default before the sweep is deployed.
 LOW_CONFIDENCE_THRESHOLD = 0.80
+MODEL_OUTPUT_ATTEMPTS = 2
 
 
 class JSONCompletionClient(Protocol):
@@ -203,81 +204,13 @@ class CollectionsSweepAgent:
 
     def assess_customer(self, request: CustomerSweepRequest) -> SweepOutcome:
         """Assess one customer and route any uncertain or invalid result to a person."""
-        try:
-            raw_assessment = self._llm_client.complete_json(
-                SYSTEM_PROMPT,
-                self._build_user_prompt(request),
-                purpose="collections_sweep",
-            )
-        except LLMError:
-            # A failed model call must become visible work, not an empty success.
-            logger.warning("collections_sweep_escalated reason=model_unavailable")
+        assessment, failure_reason = self._request_customer_assessment(request)
+        if failure_reason is not None:
+            return self._escalate(request, failure_reason, assessment)
+        if assessment is None:
             return self._escalate(
-                request, "Model assessment failed; human review is required."
+                request, "Model assessment was unavailable; human review is required."
             )
-
-        try:
-            assessment = parse_model(AccountAssessment, raw_assessment)
-        except SchemaError as exc:
-            logger.warning("collections_sweep_escalated reason=invalid_model_output")
-            return self._escalate(
-                request, f"Model assessment was invalid ({exc}); human review is required."
-            )
-
-        identity_issues = []
-        # Reject cross-customer or stale model output before checking its figures.
-        if assessment.customer_id != request.customer_id:
-            identity_issues.append("customer_id_mismatch")
-        if assessment.region != request.region:
-            identity_issues.append("region_mismatch")
-        if assessment.as_of_date != request.as_of_date:
-            identity_issues.append("as_of_date_mismatch")
-
-        if identity_issues:
-            logger.warning("collections_sweep_escalated reason=source_identity_mismatch")
-            failed = assessment.model_copy(
-                update={
-                    "next_action": ActionType.HUMAN_REVIEW,
-                    "check_status": CheckStatus.FAILED,
-                }
-            )
-            reason = "Assessment did not match source identity: " + ", ".join(identity_issues)
-            return self._escalate(request, reason, failed)
-
-        invoice_facts = {
-            invoice.invoice_id: InvoiceFacts(
-                due_date=invoice.due_date,
-                amount_outstanding=invoice.amount_outstanding,
-            )
-            for invoice in request.invoices
-        }
-        try:
-            check = check_account_assessment(
-                assessment,
-                invoice_facts,
-                request.credit_sales_365d,
-            )
-        except (CheckerInputError, ArithmeticError) as exc:
-            logger.warning("collections_sweep_escalated reason=check_input_invalid")
-            failed = assessment.model_copy(
-                update={
-                    "next_action": ActionType.HUMAN_REVIEW,
-                    "check_status": CheckStatus.FAILED,
-                }
-            )
-            return self._escalate(
-                request, f"Independent check could not be completed ({exc}).", failed
-            )
-
-        # Always use the independent result; never trust a status claimed by the model.
-        assessment = assessment.model_copy(update={"check_status": check.status})
-        if check.status == CheckStatus.FAILED:
-            assessment = assessment.model_copy(
-                update={"next_action": ActionType.HUMAN_REVIEW}
-            )
-            reason = "Independent check failed: " + ", ".join(check.issues)
-            logger.warning("collections_sweep_escalated reason=check_failed")
-            return self._escalate(request, reason, assessment)
 
         if assessment.confidence < self._confidence_threshold:
             assessment = assessment.model_copy(
@@ -298,69 +231,110 @@ class CollectionsSweepAgent:
 
         return SweepOutcome(assessment=assessment, escalation=None)
 
+    def _request_customer_assessment(
+        self, request: CustomerSweepRequest
+    ) -> tuple[AccountAssessment | None, str | None]:
+        last_assessment: AccountAssessment | None = None
+        last_failure: str | None = None
+        for _attempt in range(1, MODEL_OUTPUT_ATTEMPTS + 1):
+            try:
+                raw_assessment = self._llm_client.complete_json(
+                    SYSTEM_PROMPT,
+                    self._build_user_prompt(request),
+                    purpose="collections_sweep",
+                )
+            except LLMOutputError:
+                last_assessment = None
+                last_failure = (
+                    "Model returned invalid JSON or response shape; human review is required."
+                )
+                continue
+            except LLMError:
+                if last_failure is not None:
+                    logger.warning("collections_sweep_escalated reason=retry_unavailable")
+                    return (
+                        last_assessment,
+                        last_failure + " The retry was unavailable; human review is required.",
+                    )
+                logger.warning("collections_sweep_escalated reason=model_unavailable")
+                return None, "Model assessment failed; human review is required."
+
+            try:
+                assessment = parse_model(AccountAssessment, raw_assessment)
+            except SchemaError as exc:
+                last_assessment = None
+                last_failure = (
+                    f"Model assessment was invalid ({exc}); human review is required."
+                )
+                continue
+
+            identity_issues = []
+            if assessment.customer_id != request.customer_id:
+                identity_issues.append("customer_id_mismatch")
+            if assessment.region != request.region:
+                identity_issues.append("region_mismatch")
+            if assessment.as_of_date != request.as_of_date:
+                identity_issues.append("as_of_date_mismatch")
+            if identity_issues:
+                last_assessment = assessment.model_copy(
+                    update={
+                        "next_action": ActionType.HUMAN_REVIEW,
+                        "check_status": CheckStatus.FAILED,
+                    }
+                )
+                last_failure = (
+                    "Assessment did not match source identity: "
+                    + ", ".join(identity_issues)
+                    + ". Human review is required."
+                )
+                continue
+
+            invoice_facts = {
+                invoice.invoice_id: InvoiceFacts(
+                    due_date=invoice.due_date,
+                    amount_outstanding=invoice.amount_outstanding,
+                )
+                for invoice in request.invoices
+            }
+            try:
+                check = check_account_assessment(
+                    assessment,
+                    invoice_facts,
+                    request.credit_sales_365d,
+                )
+            except (CheckerInputError, ArithmeticError) as exc:
+                logger.warning("collections_sweep_escalated reason=check_input_invalid")
+                failed = assessment.model_copy(
+                    update={
+                        "next_action": ActionType.HUMAN_REVIEW,
+                        "check_status": CheckStatus.FAILED,
+                    }
+                )
+                return (
+                    failed,
+                    f"Independent check could not be completed ({exc}).",
+                )
+
+            assessment = assessment.model_copy(update={"check_status": check.status})
+            if check.status == CheckStatus.FAILED:
+                last_assessment = assessment.model_copy(
+                    update={"next_action": ActionType.HUMAN_REVIEW}
+                )
+                last_failure = "Independent check failed: " + ", ".join(check.issues)
+                continue
+            return assessment, None
+
+        logger.warning("collections_sweep_escalated reason=invalid_or_unverified_output")
+        return last_assessment, last_failure or "Model output needs human review."
+
     def assess_group(self, request: GroupSweepRequest) -> GroupSweepOutcome:
         """Ask the model for regional DSO and verify it against invoice-level facts."""
-        prompt = self._build_group_user_prompt(request)
-        try:
-            raw_assessment = self._llm_client.complete_json(
-                SYSTEM_PROMPT,
-                prompt,
-                purpose="group_dso",
-            )
-        except LLMError:
-            logger.warning("group_dso_escalated reason=model_unavailable")
+        assessment, failure_reason = self._request_group_assessment(request)
+        if failure_reason is not None:
+            return self._escalate_group(request, failure_reason, assessment)
+        if assessment is None:
             return self._escalate_group(
-                request, "Model assessment failed; group DSO needs human review."
-            )
-
-        try:
-            assessment = parse_model(GroupDSO, raw_assessment)
-        except SchemaError as exc:
-            logger.warning("group_dso_escalated reason=invalid_model_output")
-            return self._escalate_group(
-                request, f"Group DSO assessment was invalid ({exc})."
-            )
-
-        identity_issues = []
-        if assessment.region != request.region:
-            identity_issues.append("region_mismatch")
-        if assessment.as_of_date != request.as_of_date:
-            identity_issues.append("as_of_date_mismatch")
-        if identity_issues:
-            logger.warning("group_dso_escalated reason=source_identity_mismatch")
-            failed = assessment.model_copy(update={"check_status": CheckStatus.FAILED})
-            return self._escalate_group(
-                request,
-                "Group DSO assessment did not match source identity: "
-                + ", ".join(identity_issues),
-                failed,
-            )
-
-        source_invoice_balances = {
-            invoice.invoice_id: invoice.amount_outstanding
-            for invoice in request.invoices
-        }
-        try:
-            check = check_group_dso(
-                assessment,
-                source_invoice_balances,
-                request.credit_sales_365d,
-            )
-        except (CheckerInputError, ArithmeticError) as exc:
-            logger.warning("group_dso_escalated reason=check_input_invalid")
-            failed = assessment.model_copy(update={"check_status": CheckStatus.FAILED})
-            return self._escalate_group(
-                request, f"Independent group DSO check could not be completed ({exc}).", failed
-            )
-
-        # Use the independent check result rather than any status in model output.
-        assessment = assessment.model_copy(update={"check_status": check.status})
-        if check.status == CheckStatus.FAILED:
-            logger.warning("group_dso_escalated reason=check_failed")
-            return self._escalate_group(
-                request,
-                "Independent group DSO check failed: " + ", ".join(check.issues),
-                assessment,
+                request, "Group DSO assessment failed; human review is required."
             )
 
         if assessment.confidence < self._confidence_threshold:
@@ -373,6 +347,89 @@ class CollectionsSweepAgent:
             )
 
         return GroupSweepOutcome(assessment=assessment, escalation_reason=None)
+
+    def _request_group_assessment(
+        self, request: GroupSweepRequest
+    ) -> tuple[GroupDSO | None, str | None]:
+        prompt = self._build_group_user_prompt(request)
+        last_assessment: GroupDSO | None = None
+        last_failure: str | None = None
+        for _attempt in range(1, MODEL_OUTPUT_ATTEMPTS + 1):
+            try:
+                raw_assessment = self._llm_client.complete_json(
+                    SYSTEM_PROMPT,
+                    prompt,
+                    purpose="group_dso",
+                )
+            except LLMOutputError:
+                last_assessment = None
+                last_failure = (
+                    "Model returned invalid JSON or response shape; human review is required."
+                )
+                continue
+            except LLMError:
+                if last_failure is not None:
+                    logger.warning("group_dso_escalated reason=retry_unavailable")
+                    return (
+                        last_assessment,
+                        last_failure + " The retry was unavailable; human review is required.",
+                    )
+                logger.warning("group_dso_escalated reason=model_unavailable")
+                return None, "Model assessment failed; group DSO needs human review."
+
+            try:
+                assessment = parse_model(GroupDSO, raw_assessment)
+            except SchemaError as exc:
+                last_assessment = None
+                last_failure = f"Group DSO assessment was invalid ({exc})."
+                continue
+
+            identity_issues = []
+            if assessment.region != request.region:
+                identity_issues.append("region_mismatch")
+            if assessment.as_of_date != request.as_of_date:
+                identity_issues.append("as_of_date_mismatch")
+            if identity_issues:
+                last_assessment = assessment.model_copy(
+                    update={"check_status": CheckStatus.FAILED}
+                )
+                last_failure = (
+                    "Group DSO assessment did not match source identity: "
+                    + ", ".join(identity_issues)
+                )
+                continue
+
+            source_invoice_balances = {
+                invoice.invoice_id: invoice.amount_outstanding
+                for invoice in request.invoices
+            }
+            try:
+                check = check_group_dso(
+                    assessment,
+                    source_invoice_balances,
+                    request.credit_sales_365d,
+                )
+            except (CheckerInputError, ArithmeticError) as exc:
+                logger.warning("group_dso_escalated reason=check_input_invalid")
+                failed = assessment.model_copy(
+                    update={"check_status": CheckStatus.FAILED}
+                )
+                return (
+                    failed,
+                    f"Independent group DSO check could not be completed ({exc}).",
+                )
+
+            assessment = assessment.model_copy(update={"check_status": check.status})
+            if check.status == CheckStatus.FAILED:
+                last_assessment = assessment
+                last_failure = "Independent group DSO check failed: " + ", ".join(
+                    check.issues
+                )
+                continue
+            return assessment, None
+
+        logger.warning("group_dso_escalated reason=invalid_or_unverified_output")
+        return last_assessment, last_failure or "Group DSO needs human review."
 
     @staticmethod
     def _build_user_prompt(request: CustomerSweepRequest) -> str:

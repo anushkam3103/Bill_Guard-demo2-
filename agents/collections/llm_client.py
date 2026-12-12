@@ -31,6 +31,10 @@ class LLMError(Exception):
     """Raised for any model problem. Messages are safe to show: no keys, no prompts."""
 
 
+class LLMOutputError(LLMError):
+    """The provider responded, but its model output was not valid JSON."""
+
+
 class LLMClient:  # the actual phone line to the model
     def __init__(self, endpoint, api_key, model="", auth_header="api-key",
                  timeout=30, max_retries=2, retry_wait=1.0,
@@ -48,6 +52,7 @@ class LLMClient:  # the actual phone line to the model
         self._input_price = input_price    # price per 1,000 prompt tokens
         self._output_price = output_price  # price per 1,000 answer tokens
         self.last_usage = {}  # the evaluation harness reads this to total up cost
+        self.usage_records = []
 
     def complete_json(self, system_prompt, user_prompt, purpose="unspecified"):
         """Send a prompt and return the model's answer as a Python dictionary.
@@ -127,11 +132,11 @@ class LLMClient:  # the actual phone line to the model
             text = data["choices"][0]["message"]["content"]
             parsed = json.loads(text)
         except json.JSONDecodeError:
-            raise LLMError("Model did not return valid JSON") from None
+            raise LLMOutputError("Model did not return valid JSON") from None
         except (KeyError, IndexError, TypeError):
-            raise LLMError("Model response had an unexpected shape") from None
+            raise LLMOutputError("Model response had an unexpected shape") from None
         if not isinstance(parsed, dict):
-            raise LLMError("Model JSON was not an object")
+            raise LLMOutputError("Model JSON was not an object")
         return parsed
 
     def _log_usage(self, data, purpose):
@@ -141,6 +146,14 @@ class LLMClient:  # the actual phone line to the model
             prompt_tokens = int(usage["prompt_tokens"])
             answer_tokens = int(usage["completion_tokens"])
         except (KeyError, TypeError, ValueError):
+            self.usage_records.append(
+                {
+                    "purpose": purpose,
+                    "prompt_tokens": None,
+                    "completion_tokens": None,
+                    "cost": None,
+                }
+            )
             logger.warning("llm_usage purpose=%s tokens=unknown cost=unknown", purpose)
             return
 
@@ -152,6 +165,14 @@ class LLMClient:  # the actual phone line to the model
 
         self.last_usage = {"prompt_tokens": prompt_tokens,
                            "completion_tokens": answer_tokens, "cost": cost}
+        self.usage_records.append(
+            {
+                "purpose": purpose,
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": answer_tokens,
+                "cost": cost,
+            }
+        )
         logger.info("llm_usage purpose=%s prompt_tokens=%d completion_tokens=%d cost=%s",
                     purpose, prompt_tokens, answer_tokens,
                     "unknown" if cost is None else f"{cost:.6f}")

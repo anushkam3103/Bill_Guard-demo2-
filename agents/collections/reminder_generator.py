@@ -52,6 +52,7 @@ class DraftRequest(StrictModel):
     recipient_email: str = Field(min_length=1)
     purpose: DraftPurpose
     action: ActionType | None = None
+    source_id: str = ""
     context: str = Field(min_length=1)
 
     @field_validator("recipient_email")
@@ -81,8 +82,12 @@ class DraftRequest(StrictModel):
         if self.purpose == DraftPurpose.COLLECTION_REMINDER:
             if self.action not in message_actions:
                 raise ValueError("collection drafts need a message action")
+            if self.source_id:
+                raise ValueError("collection drafts must not include a reply source ID")
         elif self.action is not None:
             raise ValueError("query-response drafts must not include a collection action")
+        elif not self.source_id.strip():
+            raise ValueError("query-response drafts need a reply source ID")
         return self
 
 
@@ -170,6 +175,8 @@ class ReminderGenerator:
                     "tone": message.tone,
                     "subject": message.subject,
                     "body": message.body,
+                    "action": request.action,
+                    "source_id": request.source_id,
                     "status": DraftStatus.PENDING,
                 },
             )
@@ -181,12 +188,14 @@ class ReminderGenerator:
 
         if message.confidence < self._confidence_threshold:
             logger.info("message_draft_escalated reason=low_confidence")
+            reason = (
+                f"Draft confidence {message.confidence:.2f} is below "
+                f"the review threshold {self._confidence_threshold:.2f}."
+            )
+            draft = draft.model_copy(update={"review_reason": reason})
             return DraftOutcome(
                 draft=draft,
-                escalation_reason=(
-                    f"Draft confidence {message.confidence:.2f} is below "
-                    f"the review threshold {self._confidence_threshold:.2f}."
-                ),
+                escalation_reason=reason,
             )
 
         return DraftOutcome(draft=draft, escalation_reason=None)

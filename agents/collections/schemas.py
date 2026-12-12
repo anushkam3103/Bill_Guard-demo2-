@@ -67,6 +67,7 @@ class DraftStatus(str, Enum):
     PENDING = "pending_approval"
     APPROVED = "approved"
     REJECTED = "rejected"
+    SENT = "sent"
 
 
 class StrictModel(BaseModel):
@@ -148,6 +149,9 @@ class DraftMessage(StrictModel):
     subject: str = Field(min_length=1)
     body: str = Field(min_length=1)
     to_email: str
+    action: ActionType | None = None
+    source_id: str = ""
+    review_reason: str = ""
     status: DraftStatus = DraftStatus.PENDING
     decided_by: str = ""  # name of the owner who approved or rejected
 
@@ -160,6 +164,12 @@ class DraftMessage(StrictModel):
     def decision_needs_a_name(self):
         if self.status != DraftStatus.PENDING and not self.decided_by.strip():
             raise ValueError("approving or rejecting needs the owner's name")
+        if self.action in {
+            ActionType.NO_ACTION,
+            ActionType.CALL_TASK,
+            ActionType.HUMAN_REVIEW,
+        }:
+            raise ValueError("draft action must be a customer message action")
         return self
 
 
@@ -174,6 +184,7 @@ class CustomerState(StrictModel):
     promise_invoice_id: str = ""  # which invoice the promise was about
     dispute_open: bool = False  # while True, no reminders are sent
     disputed_invoice_ids: list[str] = Field(default_factory=list)  # back to pre-bill
+    processed_reply_ids: list[str] = Field(default_factory=list)
 
 
 class Escalation(StrictModel):

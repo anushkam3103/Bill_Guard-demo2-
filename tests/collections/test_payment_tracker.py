@@ -63,6 +63,14 @@ class PaymentTrackerTests(unittest.TestCase):
             date(2026, 12, 1),
         )
 
+    def test_processed_reply_is_recorded_once(self):
+        first_result = self.tracker.record_processed_reply("CUST-1", "REPLY-1")
+        second_result = self.tracker.record_processed_reply("CUST-1", "REPLY-1")
+
+        self.assertTrue(first_result)
+        self.assertFalse(second_result)
+        self.assertTrue(self.tracker.has_processed_reply("CUST-1", "REPLY-1"))
+
     def test_distinct_invoice_actions_are_tracked_separately(self):
         self.tracker.record_completed_action(
             "CUST-1", "INV-1", ActionType.REMINDER, date(2026, 12, 1)

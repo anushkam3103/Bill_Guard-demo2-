@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 
-from agents.collections.schemas import DraftMessage, DraftStatus
+from agents.collections.schemas import ActionType, DraftMessage, DraftStatus
 from app.config import APPROVAL_OWNER_EMAIL, DATABASE_PATH
 
 
@@ -141,6 +141,85 @@ class DraftStore:
                 (DraftStatus.PENDING.value,),
             ).fetchall()
         return [self._stored_draft(row) for row in rows]
+
+    def find_pending_action(
+        self,
+        customer_id: str,
+        action: ActionType | None,
+        invoice_ids: tuple[str, ...],
+        source_id: str = "",
+    ) -> StoredDraft | None:
+        """Find a pending or approved draft so a later sweep won't duplicate it."""
+        if not isinstance(customer_id, str) or not customer_id.strip():
+            raise ValueError("customer_id must not be empty")
+        if (
+            not invoice_ids
+            or any(not isinstance(item, str) or not item.strip() for item in invoice_ids)
+            or len(invoice_ids) != len(set(invoice_ids))
+        ):
+            raise ValueError("invoice_ids must contain non-empty IDs")
+        if action is None and (
+            not isinstance(source_id, str) or not source_id.strip()
+        ):
+            raise ValueError("source_id is required for query-response drafts")
+        target_ids = set(invoice_ids)
+        with self._connection() as connection:
+            rows = connection.execute(
+                """SELECT draft_id,draft_json,status,created_at,updated_at
+                FROM collections_message_drafts
+                WHERE status IN (?,?)
+                ORDER BY created_at,draft_id""",
+                (DraftStatus.PENDING.value, DraftStatus.APPROVED.value),
+            ).fetchall()
+        for row in rows:
+            stored = self._stored_draft(row)
+            if (
+                stored.draft.customer_id == customer_id
+                and stored.draft.action == action
+                and (
+                    stored.draft.source_id == source_id
+                    if action is None
+                    else bool(target_ids.intersection(stored.draft.invoice_ids))
+                )
+            ):
+                return stored
+        return None
+
+    def mark_sent(self, draft_id: str) -> StoredDraft:
+        """Record a delivery confirmed by a separate, trusted sender."""
+        self._validate_id(draft_id)
+        with self._connection(write=True) as connection:
+            row = connection.execute(
+                """SELECT draft_id,draft_json,status,created_at,updated_at
+                FROM collections_message_drafts WHERE draft_id=?""",
+                (draft_id,),
+            ).fetchone()
+            if row is None:
+                raise DraftNotFoundError("Draft was not found")
+            stored = self._stored_draft(row)
+            if stored.draft.status != DraftStatus.APPROVED:
+                raise DraftStateError("Only an approved draft can be marked sent")
+            now = self._now()
+            sent_draft = self._validate_draft(
+                {
+                    **stored.draft.model_dump(),
+                    "status": DraftStatus.SENT,
+                }
+            )
+            connection.execute(
+                """UPDATE collections_message_drafts
+                SET draft_json=?,status=?,updated_at=?
+                WHERE draft_id=? AND status=?""",
+                (
+                    sent_draft.model_dump_json(),
+                    DraftStatus.SENT.value,
+                    now,
+                    draft_id,
+                    DraftStatus.APPROVED.value,
+                ),
+            )
+            self._record_event(connection, draft_id, "sent", "delivery_adapter", now)
+        return StoredDraft(draft_id, sent_draft, stored.created_at, now)
 
     def approve(self, draft_id: str, owner_email: str) -> StoredDraft:
         """Record the configured owner's approval; does not send the message.
