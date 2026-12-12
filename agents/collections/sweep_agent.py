@@ -30,12 +30,28 @@ from agents.collections.schemas import (
 logger = logging.getLogger(__name__)
 
 SYSTEM_PROMPT = """You assess open customer receivables for a collections team.
-Use payment history and the supplied invoice facts to choose a risk score and
-next action. Return one JSON object matching the requested fields exactly.
-Show the working for every figure. Do not invent source facts. The application
-will independently verify your invoice ageing, balances, total, and DSO.
-Choose human_review if the facts are insufficient or uncertain. Never send
-messages or claim an invoice has been released or a customer contacted."""
+Return one JSON object matching the requested schema exactly, with no extra
+fields. Show the working for every figure. Do not invent source facts. The
+application will independently verify your invoice ageing, balances, total,
+and DSO, so follow these definitions exactly:
+- days_overdue = as_of_date minus due_date, in whole days. It is zero or
+  negative when the invoice is not yet due.
+- ageing_bucket must be exactly one of: current (days_overdue is 0 or less),
+  1-30, 31-60, 61-90, or 90+ (more than 90 days).
+- amount_outstanding is copied from the source facts, rounded to 2 decimals.
+- total_outstanding = the sum of every invoice amount_outstanding.
+- dso_days = total_outstanding divided by credit_sales_365d, multiplied by 365,
+  rounded to 2 decimals. If credit_sales_365d is 0 and total_outstanding is
+  nonzero, DSO cannot be calculated; do not invent a value.
+- Include every supplied invoice exactly once, and no other invoices.
+For an AccountAssessment, risk_score is a whole number from 0 (low risk) to
+100 (high risk), next_action must be one of no_action, reminder, firm_reminder,
+escalation, call_task, or human_review, and confidence must be between 0 and 1.
+Choose human_review if the facts are insufficient or uncertain, or if DSO
+cannot be calculated. For a GroupDSO, return only the fields in its requested
+schema; if DSO cannot be calculated, do not invent a value.
+Never send messages or claim an invoice has been released or a customer
+contacted."""
 
 # The business owner should confirm this default before the sweep is deployed.
 LOW_CONFIDENCE_THRESHOLD = 0.80
@@ -377,7 +393,7 @@ class CollectionsSweepAgent:
         return (
             "Calculate DSO for this customer group. Return one GroupDSO JSON object "
             "with region, as_of_date, total_outstanding, credit_sales_365d, dso_days, "
-            "calculation_working, confidence, and check_status. Calculate total "
+            "calculation_working, and confidence. Calculate total "
             "outstanding from the invoice balances and DSO as total outstanding "
             "divided by credit sales over 365 days, multiplied by 365. Show the "
             "working. Source facts:\n"
