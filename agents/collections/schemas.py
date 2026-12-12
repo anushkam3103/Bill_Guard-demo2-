@@ -110,6 +110,7 @@ class GroupDSO(StrictModel):
     credit_sales_365d: Decimal = Field(ge=0)
     dso_days: Decimal = Field(ge=0)
     calculation_working: str = Field(min_length=1)
+    confidence: float = Field(ge=0, le=1)
     check_status: CheckStatus = CheckStatus.NOT_CHECKED
 
 
@@ -121,7 +122,7 @@ class ReplyClassification(StrictModel):
     invoice_id: str = ""
     category: ReplyCategory
     promised_date: date | None = None  # only for promise_to_pay
-    summary: str
+    summary: str = Field(min_length=1)
     confidence: float = Field(ge=0, le=1)
 
     @model_validator(mode="after")
@@ -153,13 +154,7 @@ class DraftMessage(StrictModel):
     @field_validator("to_email")
     @classmethod
     def only_test_inbox(cls, value):
-        # Hard safety limit from the brief: emails go only to team test inboxes.
-        inbox = os.environ.get("COLLECTIONS_TEST_INBOX", "billguard.test@example.com")
-        name, _, domain = inbox.strip().lower().partition("@")
-        local, _, got_domain = value.strip().lower().partition("@")
-        if not name or got_domain != domain or local.split("+")[0] != name:
-            raise ValueError("to_email is not the team test inbox")
-        return value
+        return validate_test_inbox_address(value)
 
     @model_validator(mode="after")
     def decision_needs_a_name(self):
@@ -188,6 +183,34 @@ class Escalation(StrictModel):
     reason: str = Field(min_length=1)
     created_on: date
     invoice_id: str = ""
+
+
+def validate_test_inbox_address(value: str) -> str:
+    """Normalize an address and ensure it targets the configured test inbox."""
+    configured = os.environ.get(
+        "COLLECTIONS_TEST_INBOX", "billguard.test@example.com"
+    )
+
+    def split_address(address: str) -> tuple[str, str] | None:
+        normalized = address.strip().lower()
+        if normalized.count("@") != 1:
+            return None
+        local, domain = normalized.split("@")
+        if not local or "." not in domain or domain.startswith(".") or domain.endswith("."):
+            return None
+        return local, domain
+
+    allowed = split_address(configured)
+    if allowed is None:
+        raise ValueError("COLLECTIONS_TEST_INBOX must be a valid email address")
+    candidate = split_address(value)
+    if (
+        candidate is None
+        or candidate[1] != allowed[1]
+        or candidate[0].split("+", 1)[0] != allowed[0].split("+", 1)[0]
+    ):
+        raise ValueError("to_email is not the team test inbox")
+    return value.strip()
 
 
 def parse_model(model_class, data):
