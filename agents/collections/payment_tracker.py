@@ -67,6 +67,32 @@ class PaymentTracker:
         step = self._step_key(invoice_id, action)
         return step in self.get_state(customer_id).steps_taken
 
+    def has_processed_reply(self, customer_id: str, reply_id: str) -> bool:
+        """Check whether an inbound reply has already been handled."""
+        self._validate_identifier(reply_id, "reply_id")
+        return reply_id in self.get_state(customer_id).processed_reply_ids
+
+    def record_processed_reply(self, customer_id: str, reply_id: str) -> bool:
+        """Remember a handled reply once so later sweeps don't repeat its work."""
+        self._validate_identifier(customer_id, "customer_id")
+        self._validate_identifier(reply_id, "reply_id")
+        with self._connection(write=True) as connection:
+            state = self._load_state(connection, customer_id)
+            if reply_id in state.processed_reply_ids:
+                return False
+            self._save_state(
+                connection,
+                state.model_copy(
+                    update={
+                        "processed_reply_ids": [
+                            *state.processed_reply_ids,
+                            reply_id,
+                        ]
+                    }
+                ),
+            )
+            return True
+
     def record_completed_action(
         self,
         customer_id: str,
@@ -79,25 +105,46 @@ class PaymentTracker:
         Call this only after the human-approved action has actually been completed,
         not when an email draft is merely created or approved.
         """
+        return bool(
+            self.record_completed_actions(
+                customer_id,
+                (invoice_id,),
+                action,
+                action_date,
+            )
+        )
+
+    def record_completed_actions(
+        self,
+        customer_id: str,
+        invoice_ids: tuple[str, ...] | list[str],
+        action: ActionType,
+        action_date: date,
+    ) -> int:
+        """Record completed actions for several invoices in one state update."""
         self._validate_identifier(customer_id, "customer_id")
-        step = self._step_key(invoice_id, action)
+        if not invoice_ids or len(invoice_ids) != len(set(invoice_ids)):
+            raise ValueError("invoice_ids must be non-empty and unique")
+        steps = [self._step_key(invoice_id, action) for invoice_id in invoice_ids]
         if action in (ActionType.NO_ACTION, ActionType.HUMAN_REVIEW):
             raise ValueError("Only completed collection actions can be recorded")
 
         with self._connection(write=True) as connection:
             state = self._load_state(connection, customer_id)
-            if step in state.steps_taken:
-                return False
+            existing = set(state.steps_taken)
+            new_steps = [step for step in steps if step not in existing]
+            if not new_steps:
+                return 0
 
             updated_state = state.model_copy(
                 update={
-                    "steps_taken": [*state.steps_taken, step],
+                    "steps_taken": [*state.steps_taken, *new_steps],
                     "last_action": action,
                     "last_action_date": action_date,
                 }
             )
             self._save_state(connection, updated_state)
-            return True
+            return len(new_steps)
 
     def record_promise(
         self,

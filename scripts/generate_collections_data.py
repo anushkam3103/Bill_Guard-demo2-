@@ -201,24 +201,31 @@ def split_customers(customers):
     return {cid: "test" if cid in held_out else "dev" for cid in ids}
 
 
-def build_group_dso(customers, dso_rows):
-    """DSO per customer group. We treat a group as a region."""
+def build_group_dso(customers, dso_rows, customer_splits):
+    """Build regional DSO separately for dev and held-out customer groups."""
     region_of = {c["customer_id"]: c["region"] for c in customers}
     owed = defaultdict(Decimal)
     sales = defaultdict(Decimal)
     for row in dso_rows:
         region = region_of[row["customer_id"]]
-        owed[region] += Decimal(row["total_outstanding"])
-        sales[region] += Decimal(row["credit_sales_365d"])
+        split = customer_splits[row["customer_id"]]
+        key = (region, split)
+        owed[key] += Decimal(row["total_outstanding"])
+        sales[key] += Decimal(row["credit_sales_365d"])
 
     rows = []
-    for region in sorted(owed):
+    for region, split in sorted(owed):
         # Total first, then divide. Averaging each customer's DSO would be wrong.
-        dso = money(owed[region] / sales[region] * 365) if sales[region] else money(0)
+        dso = (
+            money(owed[(region, split)] / sales[(region, split)] * 365)
+            if sales[(region, split)]
+            else money(0)
+        )
         rows.append({
             "region": region,
-            "total_outstanding": str(owed[region]),
-            "credit_sales_365d": str(sales[region]),
+            "split": split,
+            "total_outstanding": str(owed[(region, split)]),
+            "credit_sales_365d": str(sales[(region, split)]),
             "dso_days": str(dso),
         })
     return rows
@@ -305,7 +312,7 @@ REPLY_TEMPLATES = {
 REPLY_COUNTS = {"dispute": 6, "promise_to_pay": 8, "already_paid": 5, "query": 6}
 
 
-def build_replies(open_items, rng):
+def build_replies(open_items, rng, customer_splits):
     """Create the simulated customer mailbox, with hidden true labels."""
     # Customers only reply about invoices that are already overdue.
     candidates = [
@@ -348,8 +355,7 @@ def build_replies(open_items, rng):
     rng.shuffle(replies)  # mix categories so the mailbox isn't sorted by type
     for i, row in enumerate(replies, start=1):
         row["reply_id"] = f"REPLY-{i:03d}"
-        # Every 5th reply is held out as the 20% test set required by the brief.
-        row["split"] = "test" if i % 5 == 0 else "dev"
+        row["split"] = customer_splits[row["customer_id"]]
     return replies
 
 
@@ -357,18 +363,18 @@ def main():
     """Build every file in order. Nothing is written until all data is ready."""
     rng = random.Random(SEED)
     customers, released = load_inputs()
+    customer_splits = split_customers(customers)
     payments = build_payments(customers, released, rng)
     open_items = build_open_items(released, payments)
     ageing_rows, dso_rows = build_ground_truth(customers, released, open_items)
-    group_rows = build_group_dso(customers, dso_rows)
+    group_rows = build_group_dso(customers, dso_rows, customer_splits)
     contacts = build_contacts(customers)
     history = build_history(ageing_rows, rng)
-    replies = build_replies(open_items, rng)
+    replies = build_replies(open_items, rng, customer_splits)
 
     # Tag the answer keys so evaluation can score dev and test separately.
-    split = split_customers(customers)
     for row in ageing_rows + dso_rows:
-        row["split"] = split[row["customer_id"]]
+        row["split"] = customer_splits[row["customer_id"]]
 
     try:
         EVAL.mkdir(parents=True, exist_ok=True)
@@ -394,7 +400,15 @@ def main():
     write_csv(EVAL / "ground_truth_dso.csv", dso_rows,
               ["customer_id", "total_outstanding", "credit_sales_365d", "dso_days", "split"])
     write_csv(EVAL / "ground_truth_dso_group.csv", group_rows,
-              ["region", "total_outstanding", "credit_sales_365d", "dso_days"])
+              ["region", "split", "total_outstanding", "credit_sales_365d", "dso_days"])
+    write_csv(
+        EVAL / "customer_splits.csv",
+        [
+            {"customer_id": customer_id, "split": split}
+            for customer_id, split in sorted(customer_splits.items())
+        ],
+        ["customer_id", "split"],
+    )
 
     print("As-of date:", AS_OF)
     print("Payments:", len(payments), "| Open invoices:", len(open_items))

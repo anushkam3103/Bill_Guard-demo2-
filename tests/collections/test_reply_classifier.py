@@ -8,6 +8,8 @@ from agents.collections.schemas import ReplyCategory
 from agents.collections.reply_classifier import (
     CustomerReply,
     CustomerReplyClassifier,
+    MAX_PROMISE_HORIZON_DAYS,
+    SYSTEM_PROMPT,
 )
 
 
@@ -44,6 +46,9 @@ class FailingLLMClient:
 
 
 class CustomerReplyClassifierTests(unittest.TestCase):
+    def test_prompt_states_the_promise_horizon(self):
+        self.assertIn(f"{MAX_PROMISE_HORIZON_DAYS} days", SYSTEM_PROMPT)
+
     def test_classifies_regular_query(self):
         classifier = CustomerReplyClassifier(
             FakeLLMClient([valid_classification()])
@@ -70,6 +75,41 @@ class CustomerReplyClassifierTests(unittest.TestCase):
         self.assertEqual(
             outcome.classification.promised_date, date(2026, 12, 15)
         )
+
+    def test_promise_date_before_reply_requires_review(self):
+        response = valid_classification(
+            category="promise_to_pay",
+            promised_date="2026-11-30",
+        )
+        outcome = CustomerReplyClassifier(FakeLLMClient([response])).classify(
+            valid_reply()
+        )
+
+        self.assertTrue(outcome.needs_human_review)
+        self.assertIn("before the reply date", outcome.escalation_reason)
+
+    def test_promise_date_beyond_60_days_requires_review(self):
+        response = valid_classification(
+            category="promise_to_pay",
+            promised_date="2027-02-01",
+        )
+        outcome = CustomerReplyClassifier(FakeLLMClient([response])).classify(
+            valid_reply()
+        )
+
+        self.assertTrue(outcome.needs_human_review)
+        self.assertIn("60 days", outcome.escalation_reason)
+
+    def test_promise_date_exactly_60_days_is_accepted(self):
+        response = valid_classification(
+            category="promise_to_pay",
+            promised_date="2027-01-30",
+        )
+        outcome = CustomerReplyClassifier(FakeLLMClient([response])).classify(
+            valid_reply()
+        )
+
+        self.assertFalse(outcome.needs_human_review)
 
     def test_accepts_each_supported_category(self):
         cases = [
