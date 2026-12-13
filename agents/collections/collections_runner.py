@@ -38,6 +38,7 @@ from agents.collections.schemas import (
     validate_test_inbox_address,
 )
 from agents.collections.sweep_agent import (
+    CompletedStep,
     CollectionsSweepAgent,
     CustomerSweepRequest,
     GroupInvoiceBalance,
@@ -527,6 +528,11 @@ class CollectionsRunner:
                 if average_raw
                 else None
             )
+            try:
+                steps_taken = self.tracker.get_state(customer_id).steps_taken
+            except (PaymentTrackerError, ValueError):
+                logger.warning("collections_runner step_memory_unavailable")
+                steps_taken = []
             customer_requests[customer_id] = CustomerSweepRequest(
                 customer_id=customer_id,
                 region=customer["region"],
@@ -535,6 +541,9 @@ class CollectionsRunner:
                 credit_sales_365d=sales_by_customer[customer_id],
                 historical_avg_days_to_pay=average,
                 payment_history=payment_history_by_customer[customer_id],
+                completed_steps=self._completed_steps_from_memory(
+                    steps_taken, {invoice.invoice_id for invoice in open_invoices}
+                ),
             )
 
         sales_by_region: dict[str, Decimal] = defaultdict(Decimal)
@@ -550,6 +559,26 @@ class CollectionsRunner:
             for region in sorted({customer["region"] for customer in customers.values()})
         }
         return customer_requests, group_requests
+
+    @staticmethod
+    def _completed_steps_from_memory(
+        steps_taken: list[str], open_invoice_ids: set[str]
+    ) -> list[CompletedStep]:
+        completed_steps = []
+        for entry in steps_taken:
+            invoice_id, separator, action_text = entry.rpartition(":")
+            if separator and invoice_id not in open_invoice_ids:
+                continue
+            try:
+                completed_steps.append(
+                    CompletedStep(
+                        invoice_id=invoice_id,
+                        action=ActionType(action_text),
+                    )
+                )
+            except ValueError:
+                logger.warning("collections_runner skipped_unreadable_step")
+        return completed_steps
 
     def _draft_collection_message(
         self,
