@@ -12,7 +12,7 @@ from agents.collections.draft_store import (
     DraftStore,
     DraftStoreError,
 )
-from agents.collections.schemas import DraftMessage, DraftStatus
+from agents.collections.schemas import ActionType, DraftMessage, DraftStatus
 
 OWNER = "collections.owner@example.test"
 
@@ -45,6 +45,48 @@ class DraftStoreTests(unittest.TestCase):
         self.assertEqual(loaded.draft, saved.draft)
         self.assertEqual(loaded.draft.status, DraftStatus.PENDING)
         self.assertEqual(len(reopened.list_pending()), 1)
+
+    def test_existing_pending_action_is_reused_for_an_overlapping_invoice(self):
+        draft = pending_draft().model_copy(
+            update={"action": ActionType.ESCALATION}
+        )
+        saved = self.store.save_draft(draft)
+
+        found = self.store.find_pending_action(
+            "CUST-1",
+            ActionType.ESCALATION,
+            ("INV-1", "INV-2"),
+        )
+        missing = self.store.find_pending_action(
+            "CUST-1",
+            ActionType.FIRM_REMINDER,
+            ("INV-1",),
+        )
+
+        self.assertEqual(found.draft_id, saved.draft_id)
+        self.assertIsNone(missing)
+
+    def test_query_drafts_are_deduplicated_by_source_reply_id(self):
+        query_draft = pending_draft().model_copy(
+            update={"action": None, "source_id": "REPLY-1"}
+        )
+        saved = self.store.save_draft(query_draft)
+
+        found = self.store.find_pending_action(
+            "CUST-1",
+            None,
+            ("INV-1",),
+            source_id="REPLY-1",
+        )
+        other_reply = self.store.find_pending_action(
+            "CUST-1",
+            None,
+            ("INV-1",),
+            source_id="REPLY-2",
+        )
+
+        self.assertEqual(found.draft_id, saved.draft_id)
+        self.assertIsNone(other_reply)
 
     def test_owner_approval_is_persisted_and_audited(self):
         saved = self.store.save_draft(pending_draft())
@@ -97,6 +139,22 @@ class DraftStoreTests(unittest.TestCase):
 
         approved = self.store.get_approved_draft_for_sending(saved.draft_id)
         self.assertEqual(approved.draft.status, DraftStatus.APPROVED)
+
+    def test_delivery_is_recorded_only_after_approval(self):
+        saved = self.store.save_draft(pending_draft())
+        with self.assertRaises(DraftStateError):
+            self.store.mark_sent(saved.draft_id)
+
+        self.store.approve(saved.draft_id, OWNER)
+        sent = self.store.mark_sent(saved.draft_id)
+
+        self.assertEqual(sent.draft.status, DraftStatus.SENT)
+        self.assertEqual(
+            [event.action for event in self.store.list_events(saved.draft_id)],
+            ["created", "approved", "sent"],
+        )
+        with self.assertRaises(DraftStateError):
+            self.store.get_approved_draft_for_sending(saved.draft_id)
 
     def test_unknown_draft_id_is_reported(self):
         with self.assertRaises(DraftNotFoundError):

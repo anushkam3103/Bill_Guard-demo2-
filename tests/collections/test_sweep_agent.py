@@ -4,7 +4,7 @@ import unittest
 from datetime import date
 from decimal import Decimal
 
-from agents.collections.llm_client import FakeLLMClient, LLMError
+from agents.collections.llm_client import FakeLLMClient, LLMError, LLMOutputError
 from agents.collections.schemas import ActionType, CheckStatus
 from agents.collections.sweep_agent import (
     CollectionsSweepAgent,
@@ -100,6 +100,18 @@ class FailingLLMClient:
         raise LLMError("Model is unavailable after retries")
 
 
+class InvalidJsonThenValidClient:
+    def __init__(self, response):
+        self.response = response
+        self.calls = 0
+
+    def complete_json(self, system_prompt, user_prompt, purpose="unspecified"):
+        self.calls += 1
+        if self.calls == 1:
+            raise LLMOutputError("Model did not return valid JSON")
+        return self.response
+
+
 class CollectionsSweepAgentTests(unittest.TestCase):
     def test_returns_verified_assessment(self):
         agent = CollectionsSweepAgent(FakeLLMClient([valid_assessment()]))
@@ -111,13 +123,15 @@ class CollectionsSweepAgentTests(unittest.TestCase):
 
     def test_failed_independent_check_requires_review(self):
         response = valid_assessment(total_outstanding="99.00")
-        agent = CollectionsSweepAgent(FakeLLMClient([response]))
+        client = FakeLLMClient([response])
+        agent = CollectionsSweepAgent(client)
         outcome = agent.assess_customer(valid_request())
 
         self.assertTrue(outcome.needs_human_review)
         self.assertEqual(outcome.assessment.next_action, ActionType.HUMAN_REVIEW)
         self.assertEqual(outcome.assessment.check_status, CheckStatus.FAILED)
         self.assertIn("total_outstanding", outcome.escalation.reason)
+        self.assertEqual(len(client.calls), 2)
 
     def test_low_confidence_requires_review(self):
         agent = CollectionsSweepAgent(
@@ -137,12 +151,43 @@ class CollectionsSweepAgentTests(unittest.TestCase):
         self.assertIn("human review", outcome.escalation.reason)
 
     def test_invalid_model_output_returns_explicit_escalation(self):
-        agent = CollectionsSweepAgent(FakeLLMClient([{"unexpected": "shape"}]))
+        client = FakeLLMClient([{"unexpected": "shape"}])
+        agent = CollectionsSweepAgent(client)
         outcome = agent.assess_customer(valid_request())
 
         self.assertTrue(outcome.needs_human_review)
         self.assertIsNone(outcome.assessment)
         self.assertIn("invalid", outcome.escalation.reason)
+        self.assertEqual(len(client.calls), 2)
+
+    def test_invalid_model_output_is_retried_once(self):
+        client = FakeLLMClient([{"unexpected": "shape"}, valid_assessment()])
+        outcome = CollectionsSweepAgent(client).assess_customer(valid_request())
+
+        self.assertFalse(outcome.needs_human_review)
+        self.assertEqual(outcome.assessment.check_status, CheckStatus.VERIFIED)
+        self.assertEqual(len(client.calls), 2)
+
+    def test_invalid_json_response_is_retried_once(self):
+        client = InvalidJsonThenValidClient(valid_assessment())
+        outcome = CollectionsSweepAgent(client).assess_customer(valid_request())
+
+        self.assertFalse(outcome.needs_human_review)
+        self.assertEqual(outcome.assessment.check_status, CheckStatus.VERIFIED)
+        self.assertEqual(client.calls, 2)
+
+    def test_checker_failure_is_retried_once(self):
+        client = FakeLLMClient(
+            [
+                valid_assessment(total_outstanding="99.00"),
+                valid_assessment(),
+            ]
+        )
+        outcome = CollectionsSweepAgent(client).assess_customer(valid_request())
+
+        self.assertFalse(outcome.needs_human_review)
+        self.assertEqual(outcome.assessment.check_status, CheckStatus.VERIFIED)
+        self.assertEqual(len(client.calls), 2)
 
     def test_mismatched_customer_is_not_accepted(self):
         agent = CollectionsSweepAgent(
@@ -207,6 +252,27 @@ class CollectionsSweepAgentTests(unittest.TestCase):
         self.assertTrue(outcome.needs_human_review)
         self.assertIsNone(outcome.assessment)
         self.assertIn("human review", outcome.escalation_reason)
+
+    def test_group_check_failure_is_retried_once(self):
+        client = FakeLLMClient(
+            [
+                valid_group_assessment(total_outstanding="150.00"),
+                valid_group_assessment(),
+            ]
+        )
+        outcome = CollectionsSweepAgent(client).assess_group(valid_group_request())
+
+        self.assertFalse(outcome.needs_human_review)
+        self.assertEqual(outcome.assessment.check_status, CheckStatus.VERIFIED)
+        self.assertEqual(len(client.calls), 2)
+
+    def test_group_invalid_json_response_is_retried_once(self):
+        client = InvalidJsonThenValidClient(valid_group_assessment())
+        outcome = CollectionsSweepAgent(client).assess_group(valid_group_request())
+
+        self.assertFalse(outcome.needs_human_review)
+        self.assertEqual(outcome.assessment.check_status, CheckStatus.VERIFIED)
+        self.assertEqual(client.calls, 2)
 
     def test_group_region_mismatch_requires_review(self):
         agent = CollectionsSweepAgent(

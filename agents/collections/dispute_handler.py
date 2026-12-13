@@ -17,6 +17,7 @@ class ReplyHandlingAction(str, Enum):
     PREBILL_RECHECK = "prebill_recheck"
     WAIT_FOR_PROMISE = "wait_for_promise"
     VERIFY_PAYMENT = "verify_payment"
+    PAYMENT_VERIFIED = "payment_verified"
     DRAFT_QUERY_RESPONSE = "draft_query_response"
     REASSESS_ACCOUNT = "reassess_account"
     NO_ACTION = "no_action"
