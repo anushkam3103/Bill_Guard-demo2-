@@ -123,6 +123,60 @@ python -m uvicorn document_intelligence.api:app --host 127.0.0.1 --port 8001
 The API requires the Azure environment variables documented in the Stage 2
 guide. It is not required for Stage 1 data generation.
 
+## Collections and reply workflow
+
+The `agents.collections` package loads the generated collections CSVs, checks
+replies, follows up expired promises, runs customer and regional assessments,
+applies policy, and saves customer-message drafts for owner review. Generate or
+refresh its input files from the project root with:
+
+```powershell
+python scripts/generate_collections_data.py
+```
+
+The runner requires an HTTPS `LLM_ENDPOINT`, `LLM_API_KEY`, and a
+`COLLECTIONS_TEST_INBOX` value matching the contacts file (the default is the
+non-delivering placeholder `billguard.test@example.com`). It reads
+`released_invoices.csv` to exclude invoices held by pre-bill. A verified account
+at least 60 days overdue is escalated by policy even if the model asks for no
+action. Reminder, firm-reminder, and escalation messages are saved as pending
+drafts; they are never sent by the runner. Disputes trigger a pre-bill recheck,
+“already paid” replies are checked against the read-only payment file, and a
+missed promise is cleared for account reassessment. Pending drafts can be read
+with `DraftStore.list_pending()` and approved through `DraftStore`; a real
+authenticated review screen is not part of this local workflow.
+
+Run one sweep on demand:
+
+```powershell
+python -m scripts.run_collections_sweep --as-of-date 2026-05-10 --output reports\collections_sweep.json
+```
+
+For a daily run on Windows, create a Task Scheduler task that runs
+`python -m scripts.run_collections_sweep --output reports\collections_sweep_latest.json`
+with the repository as its working directory and the required environment
+variables available to that task. The script runs once and exits; it does not
+install or register an operating-system task itself.
+
+Run the held-out evaluation (the runner receives customer IDs only, not labels):
+
+```powershell
+python -m scripts.evaluate_collections
+```
+
+The evaluation uses the customer-level test split, and writes
+`reports\collections_evaluation_test.json`. Configure both
+`LLM_PRICE_INPUT_PER_1K` and `LLM_PRICE_OUTPUT_PER_1K` to report cost per
+invoice; otherwise cost remains explicitly unknown. The evaluation uses a
+temporary database and does not alter the app's normal tracker or draft store.
+
+`record_message_delivery()` is only a post-delivery callback for a separately
+trusted sender; it records an approved action after delivery confirmation and
+does not send anything itself. Before deployment, replace request-supplied
+owner-email checks with a real authenticated principal. The current Stage 1
+approval route still accepts the email in the request body and must not be
+treated as secure owner authentication.
+
 ## Safety and scope
 
 - Invoice IDs are unique. The intentional duplicate defect repeats an invoice

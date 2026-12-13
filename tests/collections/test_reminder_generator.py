@@ -74,6 +74,7 @@ class ReminderGeneratorTests(unittest.TestCase):
         self.assertTrue(outcome.requires_owner_approval)
         self.assertIn("confidence", outcome.escalation_reason)
         self.assertEqual(outcome.draft.status, DraftStatus.PENDING)
+        self.assertIn("confidence", outcome.draft.review_reason)
 
     def test_model_failure_requires_review(self):
         outcome = ReminderGenerator(FailingLLMClient()).generate(valid_request())
@@ -122,6 +123,7 @@ class ReminderGeneratorTests(unittest.TestCase):
         request = valid_request(
             purpose=DraftPurpose.QUERY_RESPONSE,
             action=None,
+            source_id="REPLY-1",
             context="Customer asks for a copy of invoice INV-1.",
         )
         outcome = ReminderGenerator(FakeLLMClient([valid_message()])).generate(request)

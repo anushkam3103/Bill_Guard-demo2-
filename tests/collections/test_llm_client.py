@@ -13,7 +13,13 @@ import urllib.error
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
-from agents.collections.llm_client import FakeLLMClient, LLMClient, LLMError, get_client
+from agents.collections.llm_client import (
+    FakeLLMClient,
+    LLMClient,
+    LLMError,
+    LLMOutputError,
+    get_client,
+)
 
 URL = "https://example.test/chat/completions"
 
@@ -72,7 +78,7 @@ class LLMClientTests(unittest.TestCase):
     @patch("urllib.request.urlopen")
     def test_rejects_non_json_answer(self, urlopen):
         urlopen.return_value = fake_response("not json")
-        with self.assertRaises(LLMError):
+        with self.assertRaises(LLMOutputError):
             self.make_client().complete_json("s", "u")
 
     @patch("urllib.request.urlopen")
