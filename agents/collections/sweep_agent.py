@@ -44,6 +44,14 @@ and DSO, so follow these definitions exactly:
   rounded to 2 decimals. If credit_sales_365d is 0 and total_outstanding is
   nonzero, DSO cannot be calculated; do not invent a value.
 - Include every supplied invoice exactly once, and no other invoices.
+completed_steps lists collection actions already carried out for an invoice.
+Never choose an action that appears in completed_steps for any listed invoice.
+Follow this ladder, from gentlest to strongest: reminder, firm_reminder,
+escalation, call_task. Choose the first ladder step that is not completed for
+any listed invoice. Exception: if any invoice is 60 or more days overdue, choose
+escalation, or the next ladder step if escalation is already completed. If no
+invoice is overdue, choose no_action. If every ladder step is already
+completed, choose human_review.
 For an AccountAssessment, risk_score is a whole number from 0 (low risk) to
 100 (high risk), next_action must be one of no_action, reminder, firm_reminder,
 escalation, call_task, or human_review, and confidence must be between 0 and 1.
@@ -96,6 +104,13 @@ class PaymentHistoryItem(StrictModel):
         return value
 
 
+class CompletedStep(StrictModel):
+    """A collection action that was already carried out for one invoice."""
+
+    invoice_id: str = Field(min_length=1)
+    action: ActionType
+
+
 class CustomerSweepRequest(StrictModel):
     """All source facts required for one customer's collections assessment."""
 
@@ -106,6 +121,7 @@ class CustomerSweepRequest(StrictModel):
     credit_sales_365d: Decimal = Field(ge=0)
     historical_avg_days_to_pay: Decimal | None = Field(default=None, ge=0)
     payment_history: list[PaymentHistoryItem] = Field(default_factory=list)
+    completed_steps: list[CompletedStep] = Field(default_factory=list)
 
     @field_validator("credit_sales_365d", "historical_avg_days_to_pay")
     @classmethod
