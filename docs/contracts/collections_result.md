@@ -90,3 +90,59 @@ body, so it is not a secure authentication boundary.
 Windows Task Scheduler. `scripts/evaluate_collections.py` evaluates held-out
 customers without passing their labels to agents. Reminder cadence beyond the
 60-day escalation threshold remains subject to business-owner approval.
+
+
+## Agent identity and guardrails
+
+### What the Collections module may do (allow-list)
+
+- Read business source data. It is read-only.
+- Call the language model, only through `llm_client.py`, to assess accounts,
+  classify customer replies and draft message wording.
+- Run the independent checker and the policy check on every model answer.
+- Read and write its own memory (`PaymentTracker`): completed steps, promises,
+  disputes and processed replies.
+- Save email drafts as `pending_approval`, addressed to the test inbox only.
+- Create internal call tasks for the owner to review.
+- Ask pre-bill to re-check a disputed invoice.
+- Escalate any case to a person, always with a reason.
+
+### What it must never do
+
+- Send a message to anyone. Sending is a separate, trusted step that happens
+  only after the owner approves, and it is recorded afterwards with
+  `record_message_delivery()`.
+- Approve or reject its own drafts, or accept approval from anyone except the
+  configured owner.
+- Release an invoice, change or delete business records, or mark an invoice
+  paid. "Already paid" is accepted only when a matching payment record exists.
+- Email any address other than the configured test inbox.
+- Act on the model's own numbers before the independent check, or trust a
+  `check_status` supplied by the model.
+- Repeat a step already taken, send reminders or call tasks while a dispute is
+  open, or chase an invoice that is not yet overdue.
+- Read answer keys, labels or the test/dev split during a sweep.
+- Place a phone call. Call tasks are internal records only.
+- Store or log keys, prompts or customer details. Keys come from environment
+  variables only, and the model endpoint must use https.
+
+### Fail-closed behaviour
+
+These cases always go to a person with a reason, and the system takes no
+customer-facing action on its own: a failed independent check, model
+confidence below 0.80, an unavailable model, invalid model output after two
+attempts, unreadable memory, inconsistent dispute state, or any invoice 60 or
+more days overdue. Invalid source data stops the run with
+`CollectionsRunnerError` instead of continuing with partial facts.
+
+### Human approvals
+
+- Every message to a customer needs the owner's approval before it can be sent.
+- Invoice release stays with the Stage 1 owner approval.
+
+### Open dependencies (owned by other team members)
+
+- Approval identity must come from an authenticated sign-in. The Stage 1 API
+  accepts an owner email in the request body, which is not secure.
+- A trusted sender service for approved drafts, and an Azure schedule for the
+  daily sweep.
