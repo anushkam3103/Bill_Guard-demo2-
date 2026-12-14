@@ -1,7 +1,7 @@
 import os
 from typing import Any
  
-from app.agents.llm_prebill_agent import LLMPrebillAgent
+from agents.prebill.llm_agent import LLMPrebillAgent
 from app.agents.prebill_agent import PrebillAgent
 from app.services.repository import Repository
  

@@ -1,5 +1,5 @@
-﻿from agents.collections.llm_client import FakeLLMClient
-from app.agents.llm_prebill_agent import LLMPrebillAgent
+from agents.collections.llm_client import FakeLLMClient
+from agents.prebill.llm_agent import LLMPrebillAgent
  
 RECORD = {"invoice_id": "INV-1", "labels": [], "po": {"lines": []}}
  

@@ -1,4 +1,4 @@
-from app.agents.llm_prebill_agent import LLMPrebillAgent
+from agents.prebill.llm_agent import LLMPrebillAgent
 from app.config import PROJECT_ROOT
 from app.services.orchestrator import PrebillOrchestrator
 from app.services.repository import Repository
