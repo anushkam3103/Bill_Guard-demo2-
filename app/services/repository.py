@@ -287,6 +287,16 @@ class Repository:
             invoices_for_po = conn.execute(
                 "SELECT lines_json FROM invoices WHERE po_number=?", (record["po_number"],)
             ).fetchall()
+            related = conn.execute(
+                "SELECT invoice_id,invoice_number,po_number,lines_json FROM invoices "
+                "WHERE invoice_id<>? AND (po_number=? OR (customer_id=? AND invoice_number=?))",
+                (
+                    invoice_id,
+                    record["po_number"],
+                    record["customer_id"],
+                    record["invoice_number"],
+                ),
+            ).fetchall()
             duplicate = conn.execute(
                 "SELECT 1 FROM invoices WHERE customer_id=? AND invoice_number=? "
                 "AND invoice_id<? LIMIT 1",
@@ -315,6 +325,15 @@ class Repository:
         if record["acceptance"]:
             record["acceptance"]["signed"] = bool(record["acceptance"]["signed"])
         record["labels"] = ["duplicate_invoice"] if duplicate else []
+        record["related_invoices"] = [
+            {
+                "invoice_id": item["invoice_id"],
+                "invoice_number": item["invoice_number"],
+                "po_number": item["po_number"],
+                "lines": json.loads(item["lines_json"]),
+            }
+            for item in related
+        ]
         return record
 
     def save_prebill(self, invoice_id: str, result: dict[str, Any]) -> None:
@@ -323,7 +342,8 @@ class Repository:
                 """INSERT INTO invoice_reviews(invoice_id,status,prebill_json,updated_at)
                 VALUES(?,?,?,?) ON CONFLICT(invoice_id) DO UPDATE SET
                 status=excluded.status,prebill_json=excluded.prebill_json,
-                updated_at=excluded.updated_at""",
+                updated_at=excluded.updated_at
+                WHERE invoice_reviews.status<>'released'""",
                 (
                     invoice_id,
                     result["decision"],
