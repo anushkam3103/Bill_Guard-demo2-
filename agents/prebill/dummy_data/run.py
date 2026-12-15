@@ -1,9 +1,9 @@
 """Run the pre-bill LLM agent on the dummy data in data/generated.
 
 See one input record (no model needed):
-    python -m agents.prebill.run_dummy_data --show INVOICE-00001
+    python -m agents.prebill.dummy_data.run --show INVOICE-00001
 Score the model on the first 10 invoices (needs LLM_* settings):
-    python -m agents.prebill.run_dummy_data --limit 10
+    python -m agents.prebill.dummy_data.run --limit 10
 """
 
 import argparse
