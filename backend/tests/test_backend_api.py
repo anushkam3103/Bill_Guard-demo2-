@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+import sys
 import tempfile
 import threading
 import unittest
@@ -10,7 +11,9 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from app.config import FoundryConfigurationError
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+sys.path.append(str(PROJECT_ROOT))
+
 from app.main import create_app
 from app.services.orchestrator import PrebillOrchestrator
 from app.services.repository import (
@@ -19,7 +22,6 @@ from app.services.repository import (
     Repository,
 )
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
 API_KEY = "test-api-key"
 
 
@@ -55,29 +57,36 @@ class BackendApiTests(unittest.TestCase):
         self.assertEqual(purchase_orders.status_code, 200)
         self.assertEqual(purchase_orders.json()["count"], 1)
 
-    def test_missing_foundry_configuration_returns_safe_503(self) -> None:
-        class MissingFoundry:
-            @staticmethod
-            def check_invoice(invoice_id: str) -> None:
-                raise FoundryConfigurationError(
-                    "Azure AI Foundry configuration is missing: "
-                    "AZURE_AI_FOUNDRY_ENDPOINT"
-                )
+    def test_model_error_holds_invoice_for_review(self) -> None:
+        from agents.collections.llm_client import LLMError
+        from agents.prebill.llm_agent import LLMPrebillAgent
 
-        self.app.state.orchestrator = MissingFoundry()
+        class FailingClient:
+            @staticmethod
+            def complete_json(system_prompt: str, user_prompt: str, purpose: str):
+                raise LLMError("Model is not configured.")
+
+        self.app.state.orchestrator = PrebillOrchestrator(
+            self.app.state.repository,
+            agent=LLMPrebillAgent(client=FailingClient()),
+        )
         versioned = self.client.post(
             "/api/v1/invoices/INV-0001/validate", headers=self.headers
         )
-        self.assertEqual(versioned.status_code, 503)
-        self.assertEqual(versioned.json()["error"]["code"], "service_unavailable")
-        self.assertIn("AZURE_AI_FOUNDRY_ENDPOINT", versioned.text)
-        self.assertNotIn("credential-value", versioned.text)
+        self.assertEqual(versioned.status_code, 200)
+        self.assertEqual(versioned.json()["decision"], "needs_review")
+        self.assertEqual(
+            self.app.state.repository.get_latest_validation("INV-0001")["result"][
+                "decision"
+            ],
+            "needs_review",
+        )
 
         legacy = self.client.post(
             "/api/invoices/INV-0001/check", headers=self.headers
         )
-        self.assertEqual(legacy.status_code, 503)
-        self.assertIn("AZURE_AI_FOUNDRY_ENDPOINT", legacy.json()["detail"])
+        self.assertEqual(legacy.status_code, 200)
+        self.assertEqual(legacy.json()["decision"], "needs_review")
 
     def test_customer_and_purchase_order_writes(self) -> None:
         customer = {

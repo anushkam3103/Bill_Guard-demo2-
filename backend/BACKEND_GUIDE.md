@@ -9,7 +9,7 @@ BillGuard has two separate Python FastAPI applications:
 1. **Stage 1 business API** in `app/main.py`
    - Manages customers, purchase orders, invoices, payments, collection activities, approvals, and audit events.
    - Defaults to a local SQLite database.
-   - Uses an Azure AI Foundry/OpenAI-compatible model for invoice calculation and validation.
+   - Uses the shared Pre-Bill agent in the repository-level `agents/prebill/` package.
 
 2. **Stage 2 document extraction API** in `document_intelligence/api.py`
    - Reads PDFs already stored in Azure Blob Storage.
@@ -23,6 +23,13 @@ Both applications are run from the project root, but they use different import r
 ```text
 BillGuard Ai/
 |-- README.md
+|-- agents/
+|   `-- prebill/
+|       |-- context.py
+|       |-- llm_agent.py
+|       |-- models.py
+|       |-- orchestrator.py
+|       `-- validators.py
 |-- backend/
 |   |-- requirements.txt
 |   |-- requirements-stage2.txt
@@ -32,9 +39,6 @@ BillGuard Ai/
 |   |   |-- config.py
 |   |   |-- main.py
 |   |   |-- schemas.py
-|   |   |-- agents/
-|   |   |   |-- __init__.py
-|   |   |   `-- prebill_agent.py
 |   |   |-- auth/
 |   |   |   |-- __init__.py
 |   |   |   |-- dependencies.py
@@ -50,11 +54,10 @@ BillGuard Ai/
 |   |   |       `-- 002_invoice_currency.sql
 |   |   |-- domain/
 |   |   |   |-- __init__.py
-|   |   |   |-- models.py
-|   |   |   `-- validators.py
+|   |   |   `-- models.py (re-exports shared models from agents/prebill/)
 |   |   `-- services/
 |   |       |-- __init__.py
-|   |       |-- orchestrator.py
+|   |       |-- orchestrator.py (released-invoice guard)
 |   |       `-- repository.py
 |   |-- document_intelligence/
 |   |   |-- __init__.py
@@ -74,7 +77,6 @@ BillGuard Ai/
 |       |-- test_database_config.py
 |       |-- test_document_intelligence_api.py
 |       |-- test_entra_auth.py
-|       |-- test_foundry_config.py
 |       `-- test_prebill_integration.py
 |-- data_improved/
 |   |-- customers.csv
@@ -147,18 +149,15 @@ Pydantic also validates decimal amounts, currency codes, timezone-bearing dates,
 
 #### `backend/app/config.py`
 
-Loads shared paths and Azure AI Foundry settings:
+Loads shared paths and API-key configuration:
 
 - `DATA_DIR`
 - `DATABASE_PATH`
 - `APPROVAL_OWNER_EMAIL`
 - `BILLGUARD_API_KEY`
-- `AZURE_AI_FOUNDRY_ENDPOINT`
-- `AZURE_AI_FOUNDRY_KEY`
-- `AZURE_AI_FOUNDRY_DEPLOYMENT`
-- `AZURE_AI_FOUNDRY_API_VERSION`
 
-The Foundry settings are loaded when `get_foundry_settings()` is called, with process environment variables taking precedence over `.env`.
+The shared LLM client reads `LLM_ENDPOINT`, `LLM_API_KEY`, and optional
+`LLM_MODEL` from the process environment.
 
 #### `backend/document_intelligence/config.py`
 
@@ -242,7 +241,8 @@ if settings.provider is not DatabaseProvider.SQLITE:
 
 #### `backend/app/domain/models.py`
 
-Contains Pydantic domain objects used inside validation:
+Re-exports the shared Pre-Bill Pydantic models for API schema compatibility and
+defines `ApprovalRequest`:
 
 - `InvoiceLine`
 - `InvoiceEvidence`
@@ -250,55 +250,24 @@ Contains Pydantic domain objects used inside validation:
 - `PrebillResult`
 - `ApprovalRequest`
 
-`PrebillResult` is the normalized structure returned by the agent and stored in the database.
+The model definitions live in `agents/prebill/models.py`.
 
-#### `backend/app/domain/validators.py`
+#### `agents/prebill/`
 
-Contains `validate_prebill_output()`. Its current implementation sets `independently_verified` to `False` and forces a missing acceptance certificate to produce a high-severity `flagged` decision.
+This is the single location for Pre-Bill evidence context, models, model calls,
+orchestration, and independent arithmetic checks. The root API, integrated
+backend, and Collections recheck flow all use this implementation.
 
-### Orchestration and AI validation
+`LLMPrebillAgent` requests two independent structured answers. It holds an
+invoice for review when evidence is incomplete, the model is unavailable, the
+answers disagree, or their monetary calculations fail local verification.
 
 #### `backend/app/services/orchestrator.py`
 
-Coordinates validation:
-
-```python
-record = self.repository.get_invoice(invoice_id)
-result = self.agent.run(record).model_dump(mode="json")
-self.repository.save_prebill(invoice_id, result)
-return result
-```
-
-It first checks that the invoice exists and is not released, then asks the agent to validate it, and finally saves the result.
-
-#### `backend/app/agents/prebill_agent.py`
-
-This is the Stage 1 AI/business validation agent. `PrebillAgent.run()`:
-
-1. Builds `InvoiceEvidence` from the repository record.
-2. Matches invoice lines to purchase-order lines by `po_line_id`, or by normalized description.
-3. Sends quantities, prices, tax amounts, freight, and totals to Azure AI Foundry.
-4. Validates the model JSON response against private Pydantic models.
-5. Adds local variance objects for unmatched lines, freight, payment terms, acceptance, shipment, duplicates, and totals.
-6. Sets `decision` to `passed` or `flagged`.
-7. Calls `validate_prebill_output()`.
-
-The Azure client is lazy and cached:
-
-```python
-@lru_cache(maxsize=1)
-def _azure_openai_client() -> tuple[AzureOpenAI, str]:
-    settings = get_foundry_settings()
-    client = AzureOpenAI(
-        azure_endpoint=settings.endpoint,
-        api_key=settings.api_key,
-        api_version=settings.api_version,
-        timeout=30.0,
-    )
-    return client, settings.deployment
-```
-
-The model's response is used directly for monetary calculations. Python currently does not independently recalculate or verify the returned arithmetic.
+Adds the integrated backend's released-invoice guard around the shared
+orchestrator. The root API imports `PrebillOrchestrator` directly from
+`agents/prebill/orchestrator.py`. The repository remains responsible for all
+database access; Pre-Bill modules do not connect to SQLite directly.
 
 ### Authentication and authorization
 
@@ -414,12 +383,10 @@ Then validation is a separate step:
 POST /api/v1/invoices/{invoice_id}/validate
   -> app.auth.dependencies.require_capability(WRITE)
   -> app.main.validate_invoice()
-  -> PrebillOrchestrator.check_invoice()
-  -> Repository.get_invoice()
-  -> Repository.get_invoice_review_status()
-  -> PrebillAgent.run(record)
-  -> Azure AI Foundry calculation
-  -> validate_prebill_output()
+  -> shared PrebillOrchestrator
+  -> add_related_invoices() through repository methods
+  -> LLMPrebillAgent.run(record), using two structured model calls
+  -> independent arithmetic verification
   -> Repository.save_prebill()
   -> SQLite invoice_reviews and validation_results tables
 ```
@@ -440,6 +407,7 @@ Inside `PrebillOrchestrator.check_invoice()`:
 
 ```python
 record = self.repository.get_invoice(invoice_id)
+record = add_related_invoices(self.repository, record)
 result = self.agent.run(record).model_dump(mode="json")
 self.repository.save_prebill(invoice_id, result)
 return result
@@ -455,8 +423,8 @@ return result
 6. The invoice and its lines are written to SQLite; an `invoice_created` audit event is written in the same transaction.
 7. `POST /api/v1/invoices/{invoice_id}/validate` calls `PrebillOrchestrator.check_invoice()`.
 8. `Repository.get_invoice()` joins the invoice with PO, shipment, acceptance, total PO quantities, and duplicate labels.
-9. `PrebillAgent.run()` creates evidence and sends matched monetary data to Azure AI Foundry.
-10. The agent validates the returned JSON and builds variances.
+9. `LLMPrebillAgent` validates evidence and makes two structured model calls.
+10. The agent requires agreement and independently verifies monetary calculations.
 11. `Repository.save_prebill()` updates `invoice_reviews` and appends a row to `validation_results`.
 12. `GET /api/v1/invoices/{invoice_id}/validation` reads the latest saved result.
 
@@ -545,10 +513,12 @@ The `backend/tests/` folder verifies several boundaries:
 - Azure SQL settings and connection behavior.
 - Document Intelligence models and API behavior.
 - Acceptance-certificate extraction, including live opt-in tests.
-- Foundry configuration.
+- Safe model-error handling and shared Pre-Bill integration.
 - Pre-bill integration and split-invoice quantity handling.
 
-Tests use mocks or TestClient in many places. The test suite does not prove live Azure Foundry, live Azure Blob, live Document Intelligence, or live Entra key retrieval.
+Tests use mocks or TestClient in many places. The test suite does not prove live
+LLM provider, live Azure Blob, live Document Intelligence, or live Entra key
+retrieval.
 
 ## 9. What is missing or not implemented
 
@@ -561,7 +531,9 @@ The following features should not be assumed:
 - **No SQL Server Repository support:** Azure SQL connection setup works as a standalone connection check, but the API Repository only supports SQLite.
 - **No invoice update or delete API:** the documented code exposes invoice creation and reads only.
 - **No real downstream release:** approval is a database state change with a mock delivery response.
-- **No independent calculation verification:** `validate_prebill_output()` is currently limited and does not independently recalculate the Azure model.
+- **Non-monetary model assertions still need review:** monetary calculations
+  are checked independently, but shipment, acceptance, terms, and duplicate
+  conclusions are not independently re-inferred from source documents.
 - **No Google ADK orchestration implementation:** the backend does not contain ADK agents or orchestrator code.
 - **No MCP server/tool protocol:** the backend exposes FastAPI HTTP routes, not MCP tools.
 - **No live Azure/Entra verification in this repository:** live Azure connectivity and live tenant signing-key retrieval are environment-dependent and require separate testing.
@@ -578,8 +550,7 @@ HTTP API: app/main.py
     |
     +-- authenticates: app/auth/*
     |
-    +-- validates invoices: app/services/orchestrator.py
-    |                        app/agents/prebill_agent.py
+    +-- validates invoices: agents/prebill/
     |
     +-- persists data: app/services/repository.py
                        app/database/*
