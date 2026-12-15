@@ -30,7 +30,6 @@ from app.config import (
     API_KEY,
     APPROVAL_OWNER_EMAIL,
     DATA_DIR,
-    FoundryConfigurationError,
 )
 from app.domain.models import ApprovalRequest
 from app.services.orchestrator import PrebillOrchestrator
@@ -183,8 +182,6 @@ def create_app(
             return agent.check_invoice(invoice_id)
         except KeyError as error:
             raise HTTPException(status_code=404, detail="Invoice not found.") from error
-        except FoundryConfigurationError as error:
-            raise HTTPException(status_code=503, detail=str(error)) from error
         except InvoiceStateConflictError as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
         except (ValueError, RuntimeError) as error:
@@ -407,8 +404,6 @@ def create_app(
             return agent.check_invoice(invoice_id)
         except KeyError as error:
             raise HTTPException(status_code=404, detail="Invoice not found.") from error
-        except FoundryConfigurationError as error:
-            raise HTTPException(status_code=503, detail=str(error)) from error
         except InvoiceStateConflictError as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
         except (ValueError, RuntimeError) as error:

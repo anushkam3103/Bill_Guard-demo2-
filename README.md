@@ -1,10 +1,12 @@
 # Collections & Pre-bill Validation - Stage 1
 
 This project contains the reproducible Stage 1 synthetic-data generator and an
-offline pre-bill validation API, plus an independent Stage 2
+LLM-backed pre-bill validation API, plus an independent Stage 2
 document-intelligence API. The pre-bill API reads the CSV datasets in
 `data_improved/` by default and stores review state in a local SQLite database.
-It does not send invoices or modify an external business system. Stage 2 calls Azure AI
+Validation logic is shared from `agents/prebill/` by the root API, integrated
+backend, and Collections recheck flow. It does not send invoices or modify an
+external business system. Stage 2 calls Azure AI
 Document Intelligence and Azure Blob Storage only when configured and invoked;
 it does not create Azure resources.
 
@@ -23,6 +25,18 @@ python -m pip install -r requirements.txt
 ```
 
 ## Stage 1: pre-bill validation API
+
+Configure the shared LLM client before running invoice validation. The same
+settings are used by the root API, integrated backend, and Collections agent:
+
+```powershell
+$env:LLM_ENDPOINT = "https://<provider-endpoint>/<chat-completions-path>"
+$env:LLM_API_KEY = "<provider-api-key>"
+$env:LLM_MODEL = "<model-or-deployment-name>" # optional for some providers
+```
+
+If these settings are missing or the model returns an invalid answer, the
+invoice is saved as `needs_review` instead of being approved automatically.
 
 Start the local API from the project root:
 
@@ -49,6 +63,42 @@ Available endpoints:
 - `GET /api/audit` — list recorded review and approval events.
 
 Interactive API documentation is available at `http://127.0.0.1:8000/docs`.
+
+## Integrated backend API
+
+The expanded backend is available in `backend/` alongside the existing root
+`app/` and `agents/collections/` work. It adds the versioned `/api/v1` business
+API, API-key and optional Microsoft Entra authentication, database migrations,
+and database connection configuration. Install its dependencies from the
+project root:
+
+```powershell
+python -m pip install -r backend/requirements.txt
+```
+
+Set a local API key before starting the integrated backend; business routes
+require it in the default `AUTH_MODE=api_key` mode:
+
+```powershell
+$env:BILLGUARD_API_KEY = "<long-random-local-key>"
+python -m uvicorn --app-dir backend app.main:app --host 127.0.0.1 --port 8000
+```
+
+The existing root application remains available with the command above this
+section. The integrated API's endpoint contract, authentication behavior, and
+examples are documented in [docs/backend_api.md](docs/backend_api.md). See
+[backend/docs/entra_authentication.md](backend/docs/entra_authentication.md)
+for Entra setup and [backend/docs/azure_sql_connection.md](backend/docs/azure_sql_connection.md)
+for database connection configuration. A credential-free environment
+template is provided at `.env.example`; do not commit a populated `.env`.
+
+Run the integrated backend's local test suite from the project root:
+
+```powershell
+Push-Location backend
+python -m unittest discover -s tests -v
+Pop-Location
+```
 
 ## Generate the dataset
 
@@ -116,8 +166,8 @@ Install the separate Stage 2 dependencies and run the local API from the
 project root:
 
 ```powershell
-python -m pip install -r requirements-stage2.txt
-python -m uvicorn document_intelligence.api:app --host 127.0.0.1 --port 8001
+python -m pip install -r backend/requirements-stage2.txt
+python -m uvicorn --app-dir backend document_intelligence.api:app --host 127.0.0.1 --port 8001
 ```
 
 The API requires the Azure environment variables documented in the Stage 2

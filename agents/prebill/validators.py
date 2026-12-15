@@ -1,6 +1,8 @@
+"""Independent arithmetic checks applied to model-generated Pre-Bill results."""
+
 from decimal import ROUND_HALF_UP, Decimal
 
-from app.domain.models import InvoiceEvidence, PrebillResult
+from .models import InvoiceEvidence, PrebillResult
 
 CENT = Decimal("0.01")
 
@@ -10,7 +12,9 @@ def money(value: Decimal) -> Decimal:
 
 
 def independently_verify(
-    result: PrebillResult, evidence: InvoiceEvidence, purchase_order_lines: list[dict]
+    result: PrebillResult,
+    evidence: InvoiceEvidence,
+    purchase_order_lines: list[dict],
 ) -> bool:
     expected_variances: dict[str, Decimal] = {}
     expected = Decimal(0)
@@ -19,13 +23,15 @@ def independently_verify(
         normalized = "".join(char for char in line.description.lower() if char.isalnum())
         purchase_line = next(
             (
-                item for item in purchase_order_lines
+                item
+                for item in purchase_order_lines
                 if (line.po_line_id and item.get("po_line_id") == line.po_line_id)
                 or (
                     not line.po_line_id
                     and "".join(
                         char for char in item["description"].lower() if char.isalnum()
-                    ) == normalized
+                    )
+                    == normalized
                 )
             ),
             None,
@@ -58,7 +64,8 @@ def independently_verify(
         if line.tax_rate != tax_rate or line.tax_amount != expected_tax:
             expected_variances["tax_mismatch"] = money(
                 expected_variances.get("tax_mismatch", Decimal(0))
-                + line.tax_amount - expected_tax
+                + line.tax_amount
+                - expected_tax
             )
         expected_actual_line_total = money(
             line.quantity * line.unit_price + line.tax_amount
@@ -66,7 +73,8 @@ def independently_verify(
         if line.amount != expected_actual_line_total:
             expected_variances["line_amount_mismatch"] = money(
                 expected_variances.get("line_amount_mismatch", Decimal(0))
-                + line.amount - expected_actual_line_total
+                + line.amount
+                - expected_actual_line_total
             )
 
     expected += evidence.freight
@@ -90,7 +98,10 @@ def independently_verify(
     }
     actual_variances = {
         code: money(
-            sum((item.amount for item in result.variances if item.code == code), Decimal(0))
+            sum(
+                (item.amount for item in result.variances if item.code == code),
+                Decimal(0),
+            )
         )
         for code in numeric_codes
         if any(item.code == code for item in result.variances)
@@ -102,11 +113,16 @@ def independently_verify(
 
 
 def validate_prebill_output(
-    result: PrebillResult, evidence: InvoiceEvidence, purchase_order_lines: list[dict]
+    result: PrebillResult,
+    evidence: InvoiceEvidence,
+    purchase_order_lines: list[dict],
 ) -> PrebillResult:
-    verified = independently_verify(result, evidence, purchase_order_lines)
-    result.independently_verified = verified
-    if not verified:
+    result.independently_verified = independently_verify(
+        result,
+        evidence,
+        purchase_order_lines,
+    )
+    if not result.independently_verified:
         result.decision = "flagged"
         result.severity = "high"
         result.confidence = min(result.confidence, 0.5)

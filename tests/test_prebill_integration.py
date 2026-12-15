@@ -1,60 +1,89 @@
-"""Integration tests for the pre-bill service and workspace CSV datasets."""
+"""Integration tests for the shared LLM Pre-Bill agent."""
 
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
 
+from agents.collections.llm_client import FakeLLMClient, LLMError
+from agents.prebill.llm_agent import LLMPrebillAgent
 from app.services.orchestrator import PrebillOrchestrator
 from app.services.repository import Repository
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
+def review_answer(invoice_id: str) -> dict:
+    return {
+        "invoice_id": invoice_id,
+        "decision": "needs_review",
+        "severity": "high",
+        "explanation": "Held for manual review.",
+        "variances": [],
+        "draft_fix": "A person must check this invoice before release.",
+        "calculated_total": "0.00",
+        "calculation_working": "Not completed.",
+        "confidence": 0.0,
+        "independently_verified": False,
+    }
+
+
 class PrebillCsvIntegrationTests(unittest.TestCase):
     def make_repository(self) -> tuple[tempfile.TemporaryDirectory[str], Repository]:
         directory = tempfile.TemporaryDirectory()
-        return directory, Repository(Path(directory.name) / "billguard.db")
-
-    def test_improved_csv_invoice_passes_independent_checks(self) -> None:
-        temporary_directory, repository = self.make_repository()
-        self.addCleanup(temporary_directory.cleanup)
-
+        repository = Repository(Path(directory.name) / "billguard.db")
         repository.seed_from_files(PROJECT_ROOT / "data_improved")
-        invoice = repository.get_invoice("INV-0001")
-        self.assertIsNotNone(invoice)
-        assert invoice is not None
-        self.assertTrue(invoice["acceptance_received"])
-        self.assertEqual(invoice["lines"][0]["po_line_id"], "PO-0001-L01")
+        self.addCleanup(directory.cleanup)
+        return directory, repository
 
-        result = PrebillOrchestrator(repository).check_invoice("INV-0001")
+    def test_model_failure_is_saved_as_needs_review(self) -> None:
+        class FailingClient:
+            def complete_json(self, *_args, **_kwargs):
+                raise LLMError("Model is not configured.")
 
-        self.assertEqual(result["decision"], "passed")
-        self.assertTrue(result["independently_verified"])
+        _, repository = self.make_repository()
+        result = PrebillOrchestrator(
+            repository,
+            agent=LLMPrebillAgent(client=FailingClient()),
+        ).check_invoice("INV-0001")
 
-    def test_workspace_csvs_load_and_flag_seeded_variances(self) -> None:
-        temporary_directory, repository = self.make_repository()
-        self.addCleanup(temporary_directory.cleanup)
+        self.assertEqual(result["decision"], "needs_review")
+        self.assertFalse(result["independently_verified"])
+        self.assertEqual(
+            repository.list_invoices(status="needs_review")[0]["invoice_id"],
+            "INV-0001",
+        )
 
-        repository.seed_from_files(PROJECT_ROOT / "data")
+    def test_orchestrator_passes_related_invoice_facts_to_llm(self) -> None:
+        _, repository = self.make_repository()
+        invoice_id = "INV-0015"
+        client = FakeLLMClient(
+            [review_answer(invoice_id), review_answer(invoice_id)]
+        )
 
-        self.assertEqual(len(repository.list_invoices(limit=500)), 400)
-        result = PrebillOrchestrator(repository).check_invoice("INV-0003")
+        result = PrebillOrchestrator(
+            repository,
+            agent=LLMPrebillAgent(client=client),
+        ).check_invoice(invoice_id)
 
-        self.assertEqual(result["decision"], "flagged")
-        self.assertIn("price_mismatch", {item["code"] for item in result["variances"]})
-        self.assertTrue(result["independently_verified"])
+        self.assertEqual(result["decision"], "needs_review")
+        self.assertEqual(len(client.calls), 2)
+        model_record = json.loads(client.calls[0][1])
+        self.assertTrue(model_record["related_invoices"])
+        self.assertTrue(model_record["related_invoices"][0]["lines"])
+        self.assertNotIn("labels", model_record)
+        self.assertNotIn(
+            "total_invoiced_quantity",
+            model_record["po"]["lines"][0],
+        )
 
-    def test_split_invoice_quantity_overbill_is_checked_against_po_total(self) -> None:
-        temporary_directory, repository = self.make_repository()
-        self.addCleanup(temporary_directory.cleanup)
+    def test_default_dataset_loads_from_data_improved(self) -> None:
+        _, repository = self.make_repository()
 
-        repository.seed_from_files(PROJECT_ROOT / "data_improved")
-        result = PrebillOrchestrator(repository).check_invoice("INV-0015")
-
-        self.assertIn("quantity_overbilled", {item["code"] for item in result["variances"]})
-        self.assertTrue(result["independently_verified"])
+        self.assertEqual(len(repository.list_invoices(limit=500)), 410)
+        self.assertIsNotNone(repository.get_invoice("INV-0003"))
 
 
 if __name__ == "__main__":
