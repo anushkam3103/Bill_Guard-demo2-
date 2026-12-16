@@ -1,8 +1,9 @@
-﻿import os
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
  
 from dotenv import load_dotenv
+ 
  
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
  
@@ -17,7 +18,10 @@ DATA_DIR = _project_path("DATA_DIR", "data_improved")
 DATABASE_PATH = _project_path(
     "DATABASE_PATH", str(DATA_DIR / "runtime" / "billguard.db")
 )
-APPROVAL_OWNER_EMAIL = os.getenv("APPROVAL_OWNER_EMAIL", "owner@example.test")
+ 
+APPROVAL_OWNER_EMAIL = os.getenv(
+    "APPROVAL_OWNER_EMAIL", "owner@example.test"
+)
 API_KEY = os.getenv("BILLGUARD_API_KEY")
  
  
@@ -56,7 +60,8 @@ def get_foundry_settings() -> FoundrySettings:
  
     if missing:
         raise FoundryConfigurationError(
-            "Azure AI Foundry configuration is missing: " + ", ".join(missing)
+            "Azure AI Foundry configuration is missing: "
+            + ", ".join(missing)
         )
  
     return FoundrySettings(
