@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+from datetime import timedelta
+
 import unittest
 from pathlib import Path
 import sys
 from collections.abc import Callable
 
 import httpx
-from mcp import Client, StdioServerParameters
-from mcp.server import MCPServer
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+from mcp.shared.memory import create_connected_server_and_client_session
+from mcp.server import FastMCP
 
 from backend.mcp.backend_client import BillGuardAPI
 from backend.mcp.server import create_server
@@ -16,7 +20,7 @@ from backend.mcp.server import create_server
 class BillGuardMCPTests(unittest.IsolatedAsyncioTestCase):
     def _server(
         self, handler: Callable[[httpx.Request], httpx.Response]
-    ) -> MCPServer:
+    ) -> FastMCP:
         return create_server(
             BillGuardAPI(
                 base_url="http://billguard.test",
@@ -33,8 +37,12 @@ class BillGuardMCPTests(unittest.IsolatedAsyncioTestCase):
             cwd=project_root,
         )
 
-        async with Client(server_params, read_timeout_seconds=10) as client:
-            result = await client.list_tools()
+        async with stdio_client(server_params) as (read_stream, write_stream):
+            async with ClientSession(
+                read_stream, write_stream, read_timeout_seconds=timedelta(seconds=10)
+            ) as client:
+                await client.initialize()
+                result = await client.list_tools()
 
         self.assertEqual(
             {tool.name for tool in result.tools},
@@ -64,11 +72,11 @@ class BillGuardMCPTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(request.headers["X-API-Key"], "test-key")
             return httpx.Response(200, json=payload)
 
-        async with Client(self._server(handler)) as client:
+        async with create_connected_server_and_client_session(self._server(handler)) as client:
             result = await client.call_tool("get_invoice", {"invoice_id": "INV-1"})
 
-        self.assertFalse(result.is_error)
-        self.assertEqual(result.structured_content, payload)
+        self.assertFalse(result.isError)
+        self.assertEqual(result.structuredContent, payload)
 
     async def test_purchase_order_tool_uses_po_number(self) -> None:
         payload = {
@@ -83,12 +91,12 @@ class BillGuardMCPTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(request.url.path, "/api/v1/purchase-orders/PO-1")
             return httpx.Response(200, json=payload)
 
-        async with Client(self._server(handler)) as client:
+        async with create_connected_server_and_client_session(self._server(handler)) as client:
             result = await client.call_tool(
                 "get_purchase_order", {"po_number": "PO-1"}
             )
 
-        self.assertEqual(result.structured_content, payload)
+        self.assertEqual(result.structuredContent, payload)
 
     async def test_shipment_tool_reads_shipment_from_invoice_details(self) -> None:
         shipment = {
@@ -103,11 +111,11 @@ class BillGuardMCPTests(unittest.IsolatedAsyncioTestCase):
                 json={"invoice_id": "INV-1", "shipment": shipment},
             )
 
-        async with Client(self._server(handler)) as client:
+        async with create_connected_server_and_client_session(self._server(handler)) as client:
             result = await client.call_tool("get_shipment", {"invoice_id": "INV-1"})
 
         self.assertEqual(
-            result.structured_content,
+            result.structuredContent,
             {"invoice_id": "INV-1", "shipment": shipment},
         )
 
@@ -126,10 +134,10 @@ class BillGuardMCPTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(request.url.path, "/api/v1/customers/C-1")
             return httpx.Response(200, json=payload)
 
-        async with Client(self._server(handler)) as client:
+        async with create_connected_server_and_client_session(self._server(handler)) as client:
             result = await client.call_tool("get_customer", {"customer_id": "C-1"})
 
-        self.assertEqual(result.structured_content, payload)
+        self.assertEqual(result.structuredContent, payload)
 
     async def test_payment_history_follows_all_api_pages(self) -> None:
         def handler(request: httpx.Request) -> httpx.Response:
@@ -149,15 +157,15 @@ class BillGuardMCPTests(unittest.IsolatedAsyncioTestCase):
                 },
             )
 
-        async with Client(self._server(handler)) as client:
+        async with create_connected_server_and_client_session(self._server(handler)) as client:
             result = await client.call_tool(
                 "get_payment_history", {"invoice_id": "INV-1"}
             )
 
-        self.assertFalse(result.is_error)
-        self.assertEqual(result.structured_content["count"], 501)
+        self.assertFalse(result.isError)
+        self.assertEqual(result.structuredContent["count"], 501)
         self.assertEqual(
-            result.structured_content["payments"][-1]["payment_id"], "PAY-LAST"
+            result.structuredContent["payments"][-1]["payment_id"], "PAY-LAST"
         )
 
     async def test_prebill_tool_calls_existing_validate_route(self) -> None:
@@ -179,11 +187,11 @@ class BillGuardMCPTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(request.url.path, "/api/v1/invoices/INV-1/validate")
             return httpx.Response(200, json=payload)
 
-        async with Client(self._server(handler)) as client:
+        async with create_connected_server_and_client_session(self._server(handler)) as client:
             result = await client.call_tool("validate_invoice", {"invoice_id": "INV-1"})
 
-        self.assertFalse(result.is_error)
-        self.assertEqual(result.structured_content, payload)
+        self.assertFalse(result.isError)
+        self.assertEqual(result.structuredContent, payload)
 
     async def test_backend_errors_are_reported_to_the_mcp_client(self) -> None:
         def handler(_: httpx.Request) -> httpx.Response:
@@ -192,20 +200,20 @@ class BillGuardMCPTests(unittest.IsolatedAsyncioTestCase):
                 json={"detail": "Invoice not found."},
             )
 
-        async with Client(self._server(handler)) as client:
+        async with create_connected_server_and_client_session(self._server(handler)) as client:
             result = await client.call_tool("get_invoice", {"invoice_id": "MISSING"})
 
-        self.assertTrue(result.is_error)
+        self.assertTrue(result.isError)
         self.assertIn("HTTP 404", result.content[0].text)
         self.assertIn("Invoice not found.", result.content[0].text)
 
     async def test_missing_auth_is_reported_without_requesting_backend(self) -> None:
         server = create_server(BillGuardAPI())
 
-        async with Client(server) as client:
+        async with create_connected_server_and_client_session(server) as client:
             result = await client.call_tool("get_customer", {"customer_id": "C-1"})
 
-        self.assertTrue(result.is_error)
+        self.assertTrue(result.isError)
         self.assertIn("BILLGUARD_API_KEY", result.content[0].text)
 
 

@@ -2,12 +2,12 @@
 
 from typing import Any
 
-from mcp.server import MCPServer
+from mcp.server import FastMCP
 
 from .backend_client import BillGuardAPI, call_tool
 
 
-def register_prebill_tool(server: MCPServer, api: BillGuardAPI) -> None:
+def register_prebill_tool(server: FastMCP, api: BillGuardAPI) -> None:
     @server.tool()
     async def validate_invoice(invoice_id: str) -> dict[str, Any]:
         """Run and save the existing Pre-Bill validation for an invoice."""

@@ -1,6 +1,6 @@
 """Start the BillGuard MCP server over stdio."""
 
-from mcp.server import MCPServer
+from mcp.server import FastMCP
 
 from .backend_client import BillGuardAPI
 from .customer_tool import register_customer_tool
@@ -11,10 +11,10 @@ from .purchase_order_tool import register_purchase_order_tool
 from .shipment_tool import register_shipment_tool
 
 
-def create_server(api: BillGuardAPI | None = None) -> MCPServer:
+def create_server(api: BillGuardAPI | None = None) -> FastMCP:
     """Create the MCP server and register its six tools."""
     backend = api or BillGuardAPI.from_environment()
-    server = MCPServer("BillGuard")
+    server = FastMCP("BillGuard")
     register_invoice_tool(server, backend)
     register_purchase_order_tool(server, backend)
     register_shipment_tool(server, backend)
@@ -25,4 +25,4 @@ def create_server(api: BillGuardAPI | None = None) -> MCPServer:
 
 
 if __name__ == "__main__":
-    create_server().run()
+    create_server().run(transport="stdio")
