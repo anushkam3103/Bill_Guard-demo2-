@@ -10,8 +10,15 @@ from document_intelligence.config import AzureSettings
 from document_intelligence.extraction import (
     CUSTOMER_CSV_PATH,
     AzureDocumentExtractor,
+    _load_customer_ids_by_name,
     _normalize_customer_name,
 )
+
+
+class CustomerCsvPathTests(unittest.TestCase):
+    def test_customer_csv_is_loaded_from_the_project_root(self) -> None:
+        self.assertTrue(CUSTOMER_CSV_PATH.is_file())
+        self.assertTrue(_load_customer_ids_by_name())
 
 
 @unittest.skipUnless(
