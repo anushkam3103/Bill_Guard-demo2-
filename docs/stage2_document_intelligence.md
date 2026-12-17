@@ -88,6 +88,19 @@ document status, and issue codes. A missing Blob returns `status: "missing"`;
 an invalid or rejected PDF returns `status: "unreadable"`; an existing document
 without every required explicit field returns `status: "incomplete"`.
 
+## Extraction result cache
+
+Results are cached on the local filesystem by default. Set
+`DI_CACHE_ENABLED=false` to disable the cache, or set `DI_CACHE_DIR` to choose
+its directory. Cache write failures are logged and do not fail an otherwise
+successful extraction.
+
+For multiple application instances to reuse cache entries, configure every
+instance to use the same persistent shared filesystem path. A local container
+filesystem is not shared. The cache does not coordinate simultaneous misses,
+so concurrent first requests for the same document can still trigger multiple
+Azure analyses.
+
 ## View the response in Swagger UI
 
 With the API running, open `http://127.0.0.1:8001/docs`. Expand

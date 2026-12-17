@@ -5,6 +5,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from document_intelligence.cache import AnalysisCache
 from document_intelligence.models import (
@@ -66,10 +67,45 @@ class AnalysisCacheTests(unittest.TestCase):
         cache.put("a.pdf", "acceptance_certificate", pdf, make_response("a.pdf"))
         self.assertIsNone(cache.get("a.pdf", "contract", pdf))
 
+    def test_context_is_part_of_the_key(self) -> None:
+        cache = AnalysisCache(cache_dir=self.dir, enabled=True)
+        pdf = b"%PDF-1"
+        cache.put(
+            "a.pdf",
+            "acceptance_certificate",
+            pdf,
+            make_response("a.pdf"),
+            context=b"customer mapping v1",
+        )
+        self.assertIsNone(
+            cache.get(
+                "a.pdf",
+                "acceptance_certificate",
+                pdf,
+                context=b"customer mapping v2",
+            )
+        )
+
     def test_disabled_cache_does_nothing(self) -> None:
         cache = AnalysisCache(cache_dir=self.dir, enabled=False)
         cache.put("a.pdf", "acceptance_certificate", b"%PDF-1", make_response("a.pdf"))
         self.assertEqual(list(self.dir.iterdir()), [])
+        self.assertIsNone(cache.get("a.pdf", "acceptance_certificate", b"%PDF-1"))
+
+    def test_write_failure_is_logged_and_does_not_break_analysis(self) -> None:
+        cache = AnalysisCache(cache_dir=self.dir, enabled=True)
+        with patch(
+            "document_intelligence.cache.tempfile.NamedTemporaryFile",
+            side_effect=OSError("disk unavailable"),
+        ):
+            with self.assertLogs("document_intelligence.cache", level="WARNING") as logs:
+                cache.put(
+                    "a.pdf",
+                    "acceptance_certificate",
+                    b"%PDF-1",
+                    make_response("a.pdf"),
+                )
+        self.assertIn("OSError", logs.output[0])
         self.assertIsNone(cache.get("a.pdf", "acceptance_certificate", b"%PDF-1"))
 
     def test_corrupt_file_is_treated_as_a_miss(self) -> None:

@@ -20,6 +20,7 @@ Results are cached on disk (see cache.py) so the same PDF is never paid for twic
 from __future__ import annotations
 
 import csv
+import io
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -156,7 +157,7 @@ FIELDS_BY_DOCUMENT_TYPE: dict[DocumentType, tuple[str, ...]] = {
 }
 # Customer list used to turn a customer NAME from the PDF into a customer ID.
 CUSTOMER_CSV_PATH = (
-    Path(__file__).resolve().parents[1] / "data_improved" / "customers.csv"
+    Path(__file__).resolve().parents[2] / "data_improved" / "customers.csv"
 )
 
 
@@ -333,29 +334,31 @@ def _normalize_customer_name(value: str) -> str:
     return " ".join(normalized.casefold().split())
 
 
-def _load_customer_ids_by_name() -> dict[str, set[str]]:
+def _load_customer_ids_by_name(csv_bytes: bytes | None = None) -> dict[str, set[str]]:
     """Read customers.csv into {normalized name: {customer ids}}.
 
     A name maps to a SET of ids because two customers could share a name; the
     caller treats that as ambiguous instead of picking one.
     """
-    with CUSTOMER_CSV_PATH.open(encoding="utf-8-sig", newline="") as customer_file:
-        reader = csv.DictReader(customer_file)
-        required_columns = {"customer_id", "customer_name"}
-        if reader.fieldnames is None or not required_columns.issubset(reader.fieldnames):
+    if csv_bytes is None:
+        csv_bytes = CUSTOMER_CSV_PATH.read_bytes()
+    customer_file = io.StringIO(csv_bytes.decode("utf-8-sig"), newline="")
+    reader = csv.DictReader(customer_file)
+    required_columns = {"customer_id", "customer_name"}
+    if reader.fieldnames is None or not required_columns.issubset(reader.fieldnames):
+        raise ValueError(
+            f"{CUSTOMER_CSV_PATH} must contain customer_id and customer_name columns."
+        )
+    customer_ids_by_name: dict[str, set[str]] = {}
+    for row_number, row in enumerate(reader, start=2):
+        customer_id = (row.get("customer_id") or "").strip()
+        customer_name = (row.get("customer_name") or "").strip()
+        if not customer_id or not customer_name:
             raise ValueError(
-                f"{CUSTOMER_CSV_PATH} must contain customer_id and customer_name columns."
+                f"{CUSTOMER_CSV_PATH} has an empty customer ID or name on row {row_number}."
             )
-        customer_ids_by_name: dict[str, set[str]] = {}
-        for row_number, row in enumerate(reader, start=2):
-            customer_id = (row.get("customer_id") or "").strip()
-            customer_name = (row.get("customer_name") or "").strip()
-            if not customer_id or not customer_name:
-                raise ValueError(
-                    f"{CUSTOMER_CSV_PATH} has an empty customer ID or name on row {row_number}."
-                )
-            key = _normalize_customer_name(customer_name)
-            customer_ids_by_name.setdefault(key, set()).add(customer_id)
+        key = _normalize_customer_name(customer_name)
+        customer_ids_by_name.setdefault(key, set()).add(customer_id)
     return customer_ids_by_name
 
 
@@ -580,8 +583,19 @@ class AzureDocumentExtractor:
         if not pdf_bytes.startswith(b"%PDF-"):
             return self._unreadable(blob_name, document_type, "not_a_pdf")
 
+        customer_csv_bytes = (
+            CUSTOMER_CSV_PATH.read_bytes()
+            if document_type == "acceptance_certificate"
+            else b""
+        )
+
         # Step 3: free answer if we have seen this exact PDF before.
-        cached = self._cache.get(blob_name, document_type, pdf_bytes)
+        cached = self._cache.get(
+            blob_name,
+            document_type,
+            pdf_bytes,
+            context=customer_csv_bytes,
+        )
         if cached is not None:
             return cached
 
@@ -643,7 +657,7 @@ class AzureDocumentExtractor:
 
         # The customer ID is not on the PDF, so look it up by customer name.
         if document_type == "acceptance_certificate":
-            customer_ids_by_name = _load_customer_ids_by_name()
+            customer_ids_by_name = _load_customer_ids_by_name(customer_csv_bytes)
             customer_id, issue = _resolve_customer_id(
                 fields["customer_name"],
                 customer_ids_by_name,
@@ -694,7 +708,13 @@ class AzureDocumentExtractor:
             issues=issues,
         )
         # Save for next time so this PDF is never paid for twice.
-        self._cache.put(blob_name, document_type, pdf_bytes, response)
+        self._cache.put(
+            blob_name,
+            document_type,
+            pdf_bytes,
+            response,
+            context=customer_csv_bytes,
+        )
         return response
 
     @staticmethod
