@@ -4,7 +4,9 @@ import json
 from decimal import Decimal
 from typing import Any, Literal
 
-from agents.collections.llm_client import LLMError, get_client
+from agents.collections.llm_client import LLMError
+from integrations.azure_foundry import FoundryError
+from integrations.azure_foundry.prebill import get_prebill_client
 from .models import InvoiceEvidence, InvoiceLine, PrebillResult, Variance
 from .validators import validate_prebill_output
 
@@ -130,14 +132,14 @@ class LLMPrebillAgent:
             return hold(record, "invoice evidence is incomplete or invalid")
 
         try:
-            client = self.client or get_client()
+            client = self.client or get_prebill_client()
             first, second = (
                 LLMAnswer.model_validate(
                     client.complete_json(system, model_input(record), purpose="prebill")
                 )
                 for _ in range(2)
             )
-        except (LLMError, TypeError, ValueError):
+        except (LLMError, FoundryError, TypeError, ValueError):
             return hold(record, "the model failed or gave an invalid answer")
         if (
             first.invoice_id != record["invoice_id"]

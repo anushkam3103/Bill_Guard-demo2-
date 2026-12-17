@@ -1,4 +1,21 @@
-"""Azure Blob retrieval and Azure AI Document Intelligence extraction."""
+"""Read PDFs from Azure Blob Storage and pull out their key fields.
+
+The big picture, in plain words:
+
+1. A PDF (for example an acceptance certificate) sits in a Blob Storage container.
+2. We download it and send it to Azure AI Document Intelligence, which "reads"
+   the page (OCR) and gives back the text line by line.
+3. We look through those lines for labels such as "PO ID:" or "Acceptance Date:"
+   using regular expressions, and collect the values.
+4. For every field we report the value, how confident Azure was, the exact line
+   we found it on (the evidence), and a status: extracted, missing or unreadable.
+
+We never guess. If a label is not on the page, the field is marked "missing".
+If the page says two different things, the field is marked "unreadable" so a
+human can review it.
+
+Results are cached on disk (see cache.py) so the same PDF is never paid for twice.
+"""
 
 from __future__ import annotations
 
@@ -16,6 +33,7 @@ from azure.core.credentials import AzureKeyCredential
 from azure.core.exceptions import HttpResponseError, ResourceNotFoundError
 from azure.storage.blob import BlobServiceClient
 
+from document_intelligence.cache import AnalysisCache
 from document_intelligence.config import AzureSettings
 from document_intelligence.models import (
     DocumentAnalysisResponse,
@@ -28,10 +46,23 @@ from document_intelligence.models import (
 
 @dataclass(frozen=True)
 class OcrLine:
+    """One line of text that Azure read from the page.
+
+    confidence is a number from 0 to 1 (1 = Azure is very sure it read the
+    line correctly). It is None when Azure did not give us one.
+    """
+
     text: str
     confidence: float | None
 
 
+# ---------------------------------------------------------------------------
+# Patterns: how we recognise each field in the text Azure gives us.
+# Each pattern has ONE bracketed group "( ... )" that captures the value.
+# Matching ignores upper/lower case.
+# ---------------------------------------------------------------------------
+
+# Fields found on an acceptance certificate, e.g. "PO ID: PO-0001".
 CERTIFICATE_FIELD_PATTERNS: dict[str, Pattern[str]] = {
     "certificate_id": re.compile(
         r"\bcertificate\s*(?:id|no\.?|number)\s*[:=#]\s*([A-Z0-9][A-Z0-9/-]*)",
@@ -50,17 +81,20 @@ CERTIFICATE_FIELD_PATTERNS: dict[str, Pattern[str]] = {
         re.IGNORECASE,
     ),
 }
+# A line that is only a status word, e.g. "Accepted" or "Status: Rejected".
 ACCEPTANCE_STATUS_PATTERN = re.compile(
     r"^\s*(?:(?:acceptance\s+)?status\s*[:=]\s*)?"
     r"(accepted|rejected|pending)\s*[.!]?\s*$",
     re.IGNORECASE,
 )
+# Sentences that clearly say the goods were accepted, e.g. "Goods are accepted".
 CLEAR_ACCEPTANCE_WORDING_PATTERN = re.compile(
     r"\b(?:goods|items|shipment|delivery)\s+"
     r"(?:(?:are|were|is|was|have\s+been|has\s+been)\s+)?accepted\b"
     r"|\baccepted\s+(?:in\s+full|without\s+reservation)\b",
     re.IGNORECASE,
 )
+# Sentences that clearly say the goods were rejected or NOT accepted.
 CLEAR_REJECTION_WORDING_PATTERN = re.compile(
     r"\b(?:goods|items|shipment|delivery)\s+"
     r"(?:(?:are|were|is|was|have\s+been|has\s+been)\s+)?rejected\b"
@@ -69,7 +103,13 @@ CLEAR_REJECTION_WORDING_PATTERN = re.compile(
     r"|\b(?:goods|items|shipment|delivery)\s+(?:are|were|is|was)\s+not\s+accepted\b",
     re.IGNORECASE,
 )
-ACCEPTED_ITEMS_HEADER_PATTERN = re.compile(r"^\s*accepted\s+items\s*:\s*$", re.IGNORECASE)
+# The three pieces of an "Accepted items" section: the heading, the sign-off
+# heading, and the authorized signatory line. Together they count as proof of
+# acceptance (see _accepted_items_signoff_evidence).
+ACCEPTED_ITEMS_HEADER_PATTERN = re.compile(
+    r"^\s*accepted\s+items\s*:\s*$",
+    re.IGNORECASE,
+)
 SIGNOFF_HEADER_PATTERN = re.compile(
     r"^\s*(?:synthetic\s+)?sign[- ]off\s*:\s*$",
     re.IGNORECASE,
@@ -79,6 +119,7 @@ AUTHORIZED_SIGNATORY_PATTERN = re.compile(
     r"|authorized\s+(?:signatory|signer)\s*[:=]\s*.+?)\s*$",
     re.IGNORECASE,
 )
+# Fields found on a contract, e.g. "Payment Terms: Net 30".
 CONTRACT_FIELD_PATTERNS: dict[str, Pattern[str]] = {
     "payment_terms": re.compile(
         r"\bpayment\s+terms?\s*[:=]\s*(.+?)\s*$",
@@ -89,6 +130,8 @@ CONTRACT_FIELD_PATTERNS: dict[str, Pattern[str]] = {
         re.IGNORECASE,
     ),
 }
+# Every field the API can return. Fields that do not apply to a document type
+# are reported with the status "not_applicable".
 ALL_FIELD_NAMES = (
     "certificate_id",
     "po_id",
@@ -99,6 +142,7 @@ ALL_FIELD_NAMES = (
     "payment_terms",
     "freight_rules",
 )
+# Which fields we actually look for, per document type.
 FIELDS_BY_DOCUMENT_TYPE: dict[DocumentType, tuple[str, ...]] = {
     "acceptance_certificate": (
         "certificate_id",
@@ -110,12 +154,19 @@ FIELDS_BY_DOCUMENT_TYPE: dict[DocumentType, tuple[str, ...]] = {
     ),
     "contract": ("payment_terms", "freight_rules"),
 }
+# Customer list used to turn a customer NAME from the PDF into a customer ID.
 CUSTOMER_CSV_PATH = (
     Path(__file__).resolve().parents[2] / "data_improved" / "customers.csv"
 )
 
 
 def _spans(item: Any) -> list[tuple[int, int]]:
+    """Return where an item sits in Azure's full text, as (start, end) pairs.
+
+    Azure describes the position of every line and word as an offset (where it
+    starts) and a length. We turn that into (start, end) so we can later check
+    which words belong to which line.
+    """
     spans = getattr(item, "spans", None) or []
     return [
         (int(span.offset), int(span.offset) + int(span.length))
@@ -126,7 +177,12 @@ def _spans(item: Any) -> list[tuple[int, int]]:
 
 
 def _confidence_for_line(line: Any, words: list[Any]) -> float | None:
-    """Average confidence for OCR words whose character spans overlap this line."""
+    """Work out how sure Azure is about a whole line.
+
+    Azure scores individual words, not lines. So we find the words that overlap
+    this line's position and average their scores. Returns None if there is
+    nothing to average.
+    """
     line_spans = _spans(line)
     if not line_spans:
         return None
@@ -145,6 +201,11 @@ def _confidence_for_line(line: Any, words: list[Any]) -> float | None:
 
 
 def _ocr_lines(result: Any) -> list[OcrLine]:
+    """Turn Azure's answer into a simple list of text lines.
+
+    Normally we read the lines page by page. If Azure gave no per-page lines,
+    we fall back to splitting its plain text answer. Empty list = nothing readable.
+    """
     extracted: list[OcrLine] = []
     for page in getattr(result, "pages", None) or []:
         words = getattr(page, "words", None) or []
@@ -159,16 +220,25 @@ def _ocr_lines(result: Any) -> list[OcrLine]:
                 )
     if extracted:
         return extracted
-    # Some responses expose document text without page-level line objects.
+    # Fallback: no page lines, so split the plain text (no confidence available).
     content = getattr(result, "content", None)
     if isinstance(content, str):
-        return [OcrLine(text=line.strip(), confidence=None) for line in content.splitlines() if line.strip()]
+        return [
+            OcrLine(text=line.strip(), confidence=None)
+            for line in content.splitlines()
+            if line.strip()
+        ]
     return []
 
 
 def _empty_fields(
     document_type: DocumentType, status: FieldStatus
 ) -> ExtractedDocumentFields:
+    """Build a full set of blank fields, all marked with the same status.
+
+    Used when the whole document failed (not found, not a PDF, unreadable).
+    Fields that do not belong to this document type say "not_applicable".
+    """
     relevant = set(FIELDS_BY_DOCUMENT_TYPE[document_type])
     return ExtractedDocumentFields(
         **{
@@ -188,6 +258,15 @@ def _extract_field(
     pattern: Pattern[str],
     field_name: str,
 ) -> tuple[ExtractedField, str | None]:
+    """Find one field's value in the page lines.
+
+    Returns the field plus an optional issue code for the reviewer:
+      * no line matches            -> status "missing"
+      * lines disagree             -> status "unreadable" (ambiguous)
+      * label present, value empty -> status "unreadable" (empty)
+      * exactly one clear value    -> status "extracted"
+    """
+    # Collect every line that matches this field's pattern.
     matches: list[tuple[str, OcrLine]] = []
     for line in lines:
         match = pattern.search(line.text)
@@ -197,7 +276,6 @@ def _extract_field(
     if not matches:
         return ExtractedField(status="missing"), None
     if len(distinct_values) > 1:
-        # Preserve conflicting evidence instead of selecting an arbitrary value.
         evidence = " | ".join(line.text for _, line in matches)
         return (
             ExtractedField(
@@ -217,9 +295,11 @@ def _extract_field(
             ),
             f"empty_{field_name}",
         )
+    # Tidy the value into one standard form.
     if field_name == "acceptance_status":
         value = value.capitalize()
     if field_name == "acceptance_date":
+        # Accept only real calendar dates, written as YYYY-MM-DD.
         try:
             value = date.fromisoformat(value).isoformat()
         except ValueError:
@@ -244,11 +324,21 @@ def _extract_field(
 
 
 def _normalize_customer_name(value: str) -> str:
+    """Make a customer name safe to compare.
+
+    Ignores upper/lower case, fancy unicode look-alike characters and extra
+    spaces, so "ACME  Ltd" and "Acme Ltd" count as the same name.
+    """
     normalized = unicodedata.normalize("NFKC", value)
     return " ".join(normalized.casefold().split())
 
 
 def _load_customer_ids_by_name() -> dict[str, set[str]]:
+    """Read customers.csv into {normalized name: {customer ids}}.
+
+    A name maps to a SET of ids because two customers could share a name; the
+    caller treats that as ambiguous instead of picking one.
+    """
     with CUSTOMER_CSV_PATH.open(encoding="utf-8-sig", newline="") as customer_file:
         reader = csv.DictReader(customer_file)
         required_columns = {"customer_id", "customer_name"}
@@ -273,6 +363,13 @@ def _resolve_customer_id(
     customer_name: ExtractedField,
     customer_ids_by_name: dict[str, set[str]],
 ) -> tuple[ExtractedField, str | None]:
+    """Find the customer ID that belongs to the customer name from the PDF.
+
+    The PDF only shows a name. We look that exact name up in customers.csv:
+      * exactly one id  -> extracted
+      * no id           -> missing (name not in the CSV)
+      * more than one   -> unreadable (ambiguous, a human must decide)
+    """
     source = "data_improved/customers.csv exact customer_name match"
     if customer_name.status != "extracted" or not customer_name.value:
         return (
@@ -287,7 +384,6 @@ def _resolve_customer_id(
         _normalize_customer_name(customer_name.value),
         set(),
     )
-    # Resolve only a unique normalized exact match; never guess between customers.
     if len(matching_ids) == 1:
         return (
             ExtractedField(
@@ -318,6 +414,12 @@ def _resolve_customer_id(
 
 
 def _accepted_items_signoff_evidence(lines: list[OcrLine]) -> list[OcrLine] | None:
+    """Look for a signed "Accepted items" section and return its lines.
+
+    A valid section has, in order: an "Accepted items:" heading, at least one
+    item, a "Sign-off:" heading, and an "Authorized Signatory" line right after.
+    Returns those lines as evidence, or None if no complete section exists.
+    """
     for header_index, header_line in enumerate(lines):
         if not ACCEPTED_ITEMS_HEADER_PATTERN.fullmatch(header_line.text):
             continue
@@ -354,6 +456,14 @@ def _accepted_items_signoff_evidence(lines: list[OcrLine]) -> list[OcrLine] | No
 def _extract_acceptance_status(
     lines: list[OcrLine],
 ) -> tuple[ExtractedField, str | None]:
+    """Decide whether the goods were Accepted, Rejected or Pending.
+
+    We gather every piece of evidence on the page, grouped by outcome. Then:
+      * no evidence              -> missing (needs review)
+      * evidence for 2+ outcomes -> unreadable (the page contradicts itself)
+      * evidence for one outcome -> extracted
+    """
+    # outcome name ("Accepted", ...) -> the lines that support it
     outcomes: dict[str, list[OcrLine]] = {}
     for line in lines:
         status_match = ACCEPTANCE_STATUS_PATTERN.fullmatch(line.text)
@@ -365,6 +475,7 @@ def _extract_acceptance_status(
         elif CLEAR_REJECTION_WORDING_PATTERN.search(line.text):
             outcomes.setdefault("Rejected", []).append(line)
 
+    # A signed "Accepted items" section also counts as proof of acceptance.
     section_evidence = _accepted_items_signoff_evidence(lines)
     if section_evidence:
         outcomes.setdefault("Accepted", []).extend(section_evidence)
@@ -392,6 +503,7 @@ def _extract_acceptance_status(
             "conflicting_acceptance_status_evidence",
         )
 
+    # Exactly one outcome: report it, removing repeated evidence lines.
     outcome, evidence_lines = next(iter(outcomes.items()))
     unique_evidence = list(dict.fromkeys(evidence_lines))
     confidence_values = [
@@ -410,12 +522,18 @@ def _extract_acceptance_status(
 
 
 class AzureDocumentExtractor:
-    """Analyze PDFs stored in Blob Storage using Azure AI Document Intelligence."""
+    """Download a PDF from Blob Storage and extract its fields.
 
+    Create one per request and call close() when finished (the API does this).
+    """
+
+    # Azure's ready-made "layout" model: it reads all the text on the page.
+    # No custom training needed.
     model_id = "prebuilt-layout"
 
     def __init__(self, settings: AzureSettings) -> None:
         self._settings = settings
+        self._cache = AnalysisCache()
         self._blob_service = BlobServiceClient.from_connection_string(
             settings.storage_connection_string
         )
@@ -425,12 +543,23 @@ class AzureDocumentExtractor:
         )
 
     def close(self) -> None:
+        """Release the connections to Azure."""
         self._document_client.close()
         self._blob_service.close()
 
     def analyze(
         self, blob_name: str, document_type: DocumentType
     ) -> DocumentAnalysisResponse:
+        """Analyze one PDF and return its extracted fields.
+
+        Steps:
+          1. Download the PDF from Blob Storage.
+          2. Reject it early if it is missing, empty or not a real PDF.
+          3. Reuse the saved result if we analyzed this exact PDF before.
+          4. Otherwise ask Azure to read it (this step costs money).
+          5. Pull the fields out of the text, then save the result.
+        """
+        # Step 1: download the PDF.
         blob_client = self._blob_service.get_blob_client(
             container=self._settings.storage_container,
             blob=blob_name,
@@ -445,11 +574,18 @@ class AzureDocumentExtractor:
                 fields=_empty_fields(document_type, "missing"),
                 issues=["blob_or_container_not_found"],
             )
+        # Step 2: cheap sanity checks before we spend money on Azure.
         if not pdf_bytes:
             return self._unreadable(blob_name, document_type, "empty_document")
         if not pdf_bytes.startswith(b"%PDF-"):
             return self._unreadable(blob_name, document_type, "not_a_pdf")
 
+        # Step 3: free answer if we have seen this exact PDF before.
+        cached = self._cache.get(blob_name, document_type, pdf_bytes)
+        if cached is not None:
+            return cached
+
+        # Step 4: send the PDF to Azure and wait for it to finish reading.
         try:
             poller = self._document_client.begin_analyze_document(
                 self.model_id,
@@ -458,7 +594,9 @@ class AzureDocumentExtractor:
             )
             result = poller.result()
         except HttpResponseError as error:
-            # Treat unsupported/bad documents as unreadable; let service failures surface.
+            # 400/415/422 mean Azure refused this particular document, so we
+            # report it as unreadable. Anything else (e.g. wrong key, no
+            # network) is a real failure and is raised to the API layer.
             if error.status_code in (400, 415, 422):
                 return self._unreadable(
                     blob_name,
@@ -467,15 +605,18 @@ class AzureDocumentExtractor:
                 )
             raise
 
+        # Step 5: turn Azure's answer into lines of text and search them.
         lines = _ocr_lines(result)
         if not lines:
             return self._unreadable(blob_name, document_type, "no_readable_text")
 
+        # Pick the pattern set that matches this kind of document.
         patterns = (
             CERTIFICATE_FIELD_PATTERNS
             if document_type == "acceptance_certificate"
             else CONTRACT_FIELD_PATTERNS
         )
+        # Start with every field "not_applicable", then fill in the relevant ones.
         fields: dict[str, ExtractedField] = {
             name: ExtractedField(status="not_applicable")
             for name in ALL_FIELD_NAMES
@@ -483,8 +624,9 @@ class AzureDocumentExtractor:
         issues: list[str] = []
         for field_name in FIELDS_BY_DOCUMENT_TYPE[document_type]:
             if field_name == "customer_id":
-                continue
+                continue  # not printed on the PDF; looked up from the CSV below
             if field_name == "acceptance_status":
+                # Status needs its own logic (it may be spread over several lines).
                 extracted, issue = _extract_acceptance_status(lines)
                 fields[field_name] = extracted
                 if issue:
@@ -499,6 +641,7 @@ class AzureDocumentExtractor:
             if issue:
                 issues.append(issue)
 
+        # The customer ID is not on the PDF, so look it up by customer name.
         if document_type == "acceptance_certificate":
             customer_ids_by_name = _load_customer_ids_by_name()
             customer_id, issue = _resolve_customer_id(
@@ -509,6 +652,7 @@ class AzureDocumentExtractor:
             if issue:
                 issues.append(issue)
 
+        # Summarise problems: which fields were missing or unreadable.
         missing_fields = [
             name
             for name in FIELDS_BY_DOCUMENT_TYPE[document_type]
@@ -523,6 +667,7 @@ class AzureDocumentExtractor:
             issues.append("missing_fields:" + ",".join(missing_fields))
         if unreadable_fields:
             issues.append("unreadable_fields:" + ",".join(unreadable_fields))
+        # Overall confidence = average confidence of the fields we extracted.
         relevant_confidences: list[float] = []
         for name in FIELDS_BY_DOCUMENT_TYPE[document_type]:
             field = fields[name]
@@ -531,6 +676,7 @@ class AzureDocumentExtractor:
         overall_confidence = (
             round(mean(relevant_confidences), 4) if relevant_confidences else None
         )
+        # "complete" only if every expected field was extracted.
         status = (
             "complete"
             if all(
@@ -539,7 +685,7 @@ class AzureDocumentExtractor:
             )
             else "incomplete"
         )
-        return DocumentAnalysisResponse(
+        response = DocumentAnalysisResponse(
             document_type=document_type,
             blob_name=blob_name,
             status=status,
@@ -547,11 +693,15 @@ class AzureDocumentExtractor:
             overall_confidence=overall_confidence,
             issues=issues,
         )
+        # Save for next time so this PDF is never paid for twice.
+        self._cache.put(blob_name, document_type, pdf_bytes, response)
+        return response
 
     @staticmethod
     def _unreadable(
         blob_name: str, document_type: DocumentType, issue: str
     ) -> DocumentAnalysisResponse:
+        """Build the standard "could not read this document" response."""
         return DocumentAnalysisResponse(
             document_type=document_type,
             blob_name=blob_name,
